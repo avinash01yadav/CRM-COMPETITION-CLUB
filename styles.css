@@ -168,6 +168,64 @@ body:not(.landing-mode) .landing-screen {
   line-height: 1.05;
 }
 
+.choosing-center .landing-desk-grid,
+.choosing-center .center-tools,
+body:not(.choosing-center) .center-grid {
+  display: none !important;
+}
+
+.center-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.center-grid {
+  width: min(760px, 100%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+
+.center-grid button {
+  --accent: #353487;
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  padding: 32px 10px;
+  border: 1px solid var(--line);
+  border-top: 5px solid var(--accent);
+  border-radius: 8px;
+  background: white;
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font-size: 23px;
+}
+
+.center-grid [data-center="kapoorthala"] { --accent: #bb263d; }
+.center-grid button:is(:hover, :focus-visible) { border-color: var(--accent); }
+.center-grid small { color: var(--accent); font-size: 16px; }
+.center-grid span {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  font-size: 38px;
+  font-weight: 800;
+}
+
+@media (max-width: 680px) {
+  .center-grid { grid-template-columns: 1fr; gap: 14px; }
+  .center-grid button { padding: 16px 8px; font-size: 21px; }
+  .center-grid span { width: 54px; height: 54px; font-size: 28px; margin: 0; }
+}
+
 .landing-desk-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(210px, 1fr));

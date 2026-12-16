@@ -1,10 +1,30 @@
-const storageKey = "coachingAdmissionsLeads";
-const scheduleStorageKey = "competitionClubSchedules";
-const schedulerMastersStorageKey = "competitionClubSchedulerMasters";
-const studyMaterialStorageKey = "competitionClubStudyMaterials";
-const settingsKey = "coachingAdmissionsSettings";
-const accessUsersStorageKey = "competitionClubAccessUsers";
-const currentUserStorageKey = "competitionClubCurrentUser";
+document.querySelectorAll("[data-center]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!document.body.classList.contains("choosing-center")) return;
+    document.body.classList.remove("choosing-center");
+    const label = button.querySelector("strong").textContent + ", Lucknow";
+    document.querySelectorAll("[data-center-label]").forEach((node) => node.textContent = label);
+    document.title = "Competition Club | " + label;
+    startCenter(button.dataset.center);
+  });
+});
+
+document.querySelectorAll("[data-switch-center]").forEach((button) => {
+  button.addEventListener("click", () => window.location.reload());
+});
+
+function startCenter(center) {
+// Preserve all legacy keys and row IDs for Alambagh.
+const isKapoorthala = center === "kapoorthala";
+const branchPrefix = "kapoorthala:";
+const prefix = isKapoorthala ? branchPrefix : "";
+const storageKey = prefix + "coachingAdmissionsLeads";
+const scheduleStorageKey = prefix + "competitionClubSchedules";
+const schedulerMastersStorageKey = prefix + "competitionClubSchedulerMasters";
+const studyMaterialStorageKey = prefix + "competitionClubStudyMaterials";
+const settingsKey = prefix + "coachingAdmissionsSettings";
+const accessUsersStorageKey = prefix + "competitionClubAccessUsers";
+const currentUserStorageKey = prefix + "competitionClubCurrentUser";
 const supabaseConfig = window.SUPABASE_CONFIG || {};
 const supabaseReady = Boolean(
   window.supabase &&
@@ -37,66 +57,16 @@ const defaultSettings = {
     "Please find the daily schedule\n\nDate :- {scheduleDate}\nDay :- {scheduleDay}\n\n{classList}\n\nThank you 🙏\n{institute}"
 };
 
-const sampleLeads = [
-  {
-    id: createId(),
-    studentId: "26050301",
-    studentName: "Aarav Sharma",
-    gender: "boy",
-    parentName: "Nitin Sharma",
-    phone: "9876543210",
-    course: "Class 10 Math",
-    source: "Referral",
-    status: "demo",
-    demoDate: todayPlus(1),
-    demoTime: "17:00",
-    demoSubject: "Math",
-    followupDate: todayPlus(2),
-    enrolledDate: "",
-    feePlan: "oneTime",
-    totalFee: "18000",
-    discount: "1000",
-    feeDeposit: "8000",
-    pendingFee: "9000",
-    pendingFeeDate: todayPlus(7),
-    monthlyFee: "",
-    monthlyFeeDeposit: "",
-    monthlyDueDate: "",
-    fees: "18000",
-    counselor: "Priya",
-    notes: "Needs evening batch after school.",
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: createId(),
-    studentId: "26050201",
-    studentName: "Meera Patel",
-    gender: "girl",
-    parentName: "Kavita Patel",
-    phone: "9822211100",
-    course: "NEET Foundation",
-    source: "Website",
-    status: "enquiry",
-    demoDate: "",
-    demoTime: "",
-    demoSubject: "",
-    followupDate: todayPlus(0),
-    enrolledDate: "",
-    feePlan: "monthly",
-    totalFee: "32000",
-    discount: "",
-    feeDeposit: "",
-    pendingFee: "",
-    pendingFeeDate: "",
-    monthlyFee: "2500",
-    monthlyFeeDeposit: "",
-    monthlyDueDate: todayPlus(2),
-    fees: "32000",
-    counselor: "Rahul",
-    notes: "Parent asked for scholarship details.",
-    createdAt: new Date(Date.now() - 86400000).toISOString()
-  }
-];
+function selectCenterRows(table, columns) {
+  return supabaseClient.from(table).select(columns)
+    .filter("id", isKapoorthala ? "like" : "not.like", branchPrefix + "*");
+}
+
+// Scope only database keys so references inside the saved JSON stay intact.
+function upsertCenterRows(table, rows) {
+  const scoped = rows.map(row => ({ ...row, id: prefix + row.id }));
+  return supabaseClient.from(table).upsert(scoped, { onConflict: "id" });
+}
 
 let leads = loadLeads();
 let schedules = loadSchedules();
@@ -401,10 +371,7 @@ syncAccessUsersFromSupabase();
 
 function loadLeads() {
   const saved = localStorage.getItem(storageKey);
-  if (!saved) {
-    localStorage.setItem(storageKey, JSON.stringify(sampleLeads));
-    return sampleLeads;
-  }
+  if (!saved) return [];
 
   try {
     const parsed = JSON.parse(saved);
@@ -478,6 +445,7 @@ function loadAccessUsers() {
     { id: createId(), name: "Scheduler Staff", loginId: "scheduler", password: "scheduler123", role: "employee", desks: ["scheduler"] },
     { id: createId(), name: "Material Staff", loginId: "material", password: "material123", role: "employee", desks: ["material"] }
   ];
+  if (isKapoorthala) defaults.splice(1);
   localStorage.setItem(accessUsersStorageKey, JSON.stringify(defaults));
   return defaults;
 }
@@ -512,9 +480,7 @@ async function syncFromSupabase() {
   if (!supabaseClient) return;
 
   updateSyncStatus("Connecting to Supabase...", "ok");
-  const { data, error } = await supabaseClient
-    .from(supabaseTable)
-    .select("data")
+  const { data, error } = await selectCenterRows(supabaseTable, "data")
     .order("updated_at", { ascending: false });
 
   if (error) {
@@ -525,8 +491,8 @@ async function syncFromSupabase() {
 
   const remoteLeads = (data || []).map((row) => row.data).filter(Boolean);
   if (!remoteLeads.length) {
-    await saveLeadsToSupabase();
-    updateSyncStatus("Supabase connected. Local records uploaded.", "ok");
+    if (leads.length) await saveLeadsToSupabase();
+    else updateSyncStatus("Supabase connected. No records yet.", "ok");
     return;
   }
 
@@ -546,7 +512,7 @@ async function saveLeadsToSupabase() {
     updated_at: new Date().toISOString()
   }));
 
-  const { error } = await supabaseClient.from(supabaseTable).upsert(rows, { onConflict: "id" });
+  const { error } = await upsertCenterRows(supabaseTable, rows);
   if (error) {
     console.warn("Supabase save failed. Data is still saved in this browser.", error);
     updateSyncStatus(`Supabase save failed: ${error.message}`, "error");
@@ -558,7 +524,7 @@ async function saveLeadsToSupabase() {
 async function deleteLeadFromSupabase(id) {
   if (!supabaseClient) return;
 
-  const { error } = await supabaseClient.from(supabaseTable).delete().eq("id", id);
+  const { error } = await supabaseClient.from(supabaseTable).delete().eq("id", prefix + id);
   if (error) {
     console.warn("Supabase delete failed. Local delete is complete.", error);
     updateSyncStatus(`Supabase delete failed: ${error.message}`, "error");
@@ -570,9 +536,7 @@ async function deleteLeadFromSupabase(id) {
 async function syncSchedulesFromSupabase() {
   if (!supabaseClient) return;
 
-  const { data, error } = await supabaseClient
-    .from(supabaseScheduleTable)
-    .select("data")
+  const { data, error } = await selectCenterRows(supabaseScheduleTable, "data")
     .order("class_date", { ascending: true });
 
   if (error) {
@@ -602,7 +566,7 @@ async function saveSchedulesToSupabase() {
     updated_at: new Date().toISOString()
   }));
 
-  const { error } = await supabaseClient.from(supabaseScheduleTable).upsert(rows, { onConflict: "id" });
+  const { error } = await upsertCenterRows(supabaseScheduleTable, rows);
   if (error) {
     console.warn("Supabase schedule save failed. Schedule is still saved in this browser.", error);
   }
@@ -611,7 +575,7 @@ async function saveSchedulesToSupabase() {
 async function deleteScheduleFromSupabase(id) {
   if (!supabaseClient) return;
 
-  const { error } = await supabaseClient.from(supabaseScheduleTable).delete().eq("id", id);
+  const { error } = await supabaseClient.from(supabaseScheduleTable).delete().eq("id", prefix + id);
   if (error) {
     console.warn("Supabase schedule delete failed. Local delete is complete.", error);
   }
@@ -620,9 +584,8 @@ async function deleteScheduleFromSupabase(id) {
 async function syncMastersFromSupabase() {
   if (!supabaseClient) return;
 
-  const { data, error } = await supabaseClient
-    .from(supabaseMasterTable)
-    .select("master_type,data");
+  const { data, error } = await selectCenterRows(supabaseMasterTable, "master_type,data")
+    .in("master_type", ["batch", "room", "teacher"]);
 
   if (error) {
     console.warn("Supabase master load failed. Using local master data.", error);
@@ -654,22 +617,20 @@ async function saveMastersToSupabase() {
   ];
   if (!rows.length) return;
 
-  const { error } = await supabaseClient.from(supabaseMasterTable).upsert(rows, { onConflict: "id" });
+  const { error } = await upsertCenterRows(supabaseMasterTable, rows);
   if (error) console.warn("Supabase master save failed. Master data is still saved in this browser.", error);
 }
 
 async function deleteMasterFromSupabase(id) {
   if (!supabaseClient) return;
-  const { error } = await supabaseClient.from(supabaseMasterTable).delete().eq("id", id);
+  const { error } = await supabaseClient.from(supabaseMasterTable).delete().eq("id", prefix + id);
   if (error) console.warn("Supabase master delete failed. Local delete is complete.", error);
 }
 
 async function syncStudyMaterialsFromSupabase() {
   if (!supabaseClient) return;
 
-  const { data, error } = await supabaseClient
-    .from(supabaseMasterTable)
-    .select("master_type,data")
+  const { data, error } = await selectCenterRows(supabaseMasterTable, "master_type,data")
     .in("master_type", ["material_folder", "material_file"]);
 
   if (error) {
@@ -699,7 +660,7 @@ async function saveStudyMaterialsToSupabase() {
   ];
   if (!rows.length) return;
 
-  const { error } = await supabaseClient.from(supabaseMasterTable).upsert(rows, { onConflict: "id" });
+  const { error } = await upsertCenterRows(supabaseMasterTable, rows);
   if (error) {
     console.warn("Supabase material save failed. Material list is still saved in this browser.", error);
     updateMaterialStatus(`Material save failed: ${error.message}`, "error");
@@ -708,16 +669,14 @@ async function saveStudyMaterialsToSupabase() {
 
 async function deleteMaterialMetadataFromSupabase(id) {
   if (!supabaseClient) return;
-  const { error } = await supabaseClient.from(supabaseMasterTable).delete().eq("id", id);
+  const { error } = await supabaseClient.from(supabaseMasterTable).delete().eq("id", prefix + id);
   if (error) console.warn("Supabase material delete failed. Local delete is complete.", error);
 }
 
 async function syncAccessUsersFromSupabase() {
   if (!supabaseClient) return;
 
-  const { data, error } = await supabaseClient
-    .from(supabaseMasterTable)
-    .select("data")
+  const { data, error } = await selectCenterRows(supabaseMasterTable, "data")
     .eq("master_type", "access_user");
 
   if (error) {
@@ -745,13 +704,13 @@ async function saveAccessUsersToSupabase() {
     updated_at: new Date().toISOString()
   }));
 
-  const { error } = await supabaseClient.from(supabaseMasterTable).upsert(rows, { onConflict: "id" });
+  const { error } = await upsertCenterRows(supabaseMasterTable, rows);
   if (error) console.warn("Supabase login ID save failed. Login IDs are still saved in this browser.", error);
 }
 
 async function deleteAccessUserFromSupabase(id) {
   if (!supabaseClient) return;
-  const { error } = await supabaseClient.from(supabaseMasterTable).delete().eq("id", id);
+  const { error } = await supabaseClient.from(supabaseMasterTable).delete().eq("id", prefix + id);
   if (error) console.warn("Supabase login ID delete failed. Local delete is complete.", error);
 }
 
@@ -991,7 +950,7 @@ function switchDesk(desk) {
   document.querySelector("#booksDeskBtn").classList.toggle("active", desk === "books");
   document.querySelector("#schedulerDeskBtn").classList.toggle("active", desk === "scheduler");
   document.querySelector("#materialDeskBtn").classList.toggle("active", desk === "material");
-  document.querySelector("h1").textContent = desk === "enquiry" ? "Enquiry Desk" : desk === "demo" ? "Demo Desk" : desk === "admission" ? "Admission Desk" : desk === "student" ? "Student Desk" : desk === "books" ? "Books Distribution" : desk === "material" ? "Study Material Desk" : "Scheduler Desk";
+  document.querySelector(".topbar h1").textContent = desk === "enquiry" ? "Enquiry Desk" : desk === "demo" ? "Demo Desk" : desk === "admission" ? "Admission Desk" : desk === "student" ? "Student Desk" : desk === "books" ? "Books Distribution" : desk === "material" ? "Study Material Desk" : "Scheduler Desk";
   document.querySelector("#newLeadBtn").hidden = desk !== "enquiry";
   document.querySelector("#exportBtn").hidden = desk !== "enquiry" && desk !== "demo";
   document.querySelector("#welcomeSettingsBtn").hidden = desk === "student" || desk === "books" || desk === "material";
@@ -1745,7 +1704,7 @@ async function uploadStudyMaterial(event) {
 
   updateMaterialStatus(`Uploading ${file.name}...`, "ok");
   const safeName = file.name.replace(/[^a-zA-Z0-9.\-_ ]/g, "").replaceAll(" ", "-");
-  const path = `${folderId}/${Date.now()}-${safeName}`;
+  const path = `${isKapoorthala ? "kapoorthala/" : ""}${folderId}/${Date.now()}-${safeName}`;
   const { error } = await supabaseClient.storage.from(materialBucket).upload(path, file, {
     cacheControl: "3600",
     upsert: true
@@ -3187,10 +3146,10 @@ function buildFeeReceiptHtml(lead, receiptRecord = null) {
         </div>
         <address>
           <strong>COMPETITION CLUB</strong><br />
-          Near Tushar Library Sector B,<br />
+          ${isKapoorthala ? "Kapoorthala Center, Lucknow" : `Near Tushar Library Sector B,<br />
           Bargawan, LDA Colony, Alambagh<br />
           Lucknow (226012)<br />
-          Contact: 8004141087
+          Contact: 8004141087`}
         </address>
       </header>
 
@@ -6109,4 +6068,5 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
 }

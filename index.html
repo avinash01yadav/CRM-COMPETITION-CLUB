@@ -4,15 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
-    <link rel="stylesheet" href="styles.css?v=20261009-fee-receipt-history" />
+    <link rel="stylesheet" href="styles.css?v=20261216-centers" />
   </head>
-  <body class="landing-mode">
+  <body class="landing-mode choosing-center">
     <main class="app-shell">
       <section class="landing-screen">
         <div class="landing-brand">
           <img src="assets/logo.jpeg" alt="Competition Club logo" />
           <p class="eyebrow">Competition Club CRM</p>
           <h1>Welcome to Competition Club</h1>
+        </div>
+        <div class="center-grid">
+          <button type="button" data-center="alambagh">
+            <span aria-hidden="true">A</span>
+            <strong>Alambagh Center</strong>
+            <small>Lucknow</small>
+          </button>
+          <button type="button" data-center="kapoorthala">
+            <span aria-hidden="true">K</span>
+            <strong>Kapoorthala Center</strong>
+            <small>Lucknow</small>
+          </button>
+        </div>
+        <div class="center-tools">
+          <strong data-center-label></strong>
+          <button class="ghost-button" type="button" data-switch-center>Change Center</button>
         </div>
         <div class="landing-desk-grid">
           <button class="desk-card" data-landing-desk="enquiry" type="button">
@@ -50,13 +66,14 @@
         <div class="brand-lockup">
           <img class="brand-logo" src="assets/logo.jpeg" alt="Competition Club logo" />
           <div>
-            <p class="eyebrow">Competition Club</p>
+            <p class="eyebrow" data-center-label></p>
             <h1>Competition Club CRM</h1>
             <p class="sync-status" id="syncStatus">Checking online sync...</p>
           </div>
         </div>
         <div class="top-actions">
           <button class="ghost-button" id="homeBtn" type="button">Home</button>
+          <button class="ghost-button" data-switch-center type="button">Change Center</button>
           <button class="ghost-button" id="loginManagerBtn" type="button">Login IDs</button>
           <button class="ghost-button" id="logoutBtn" type="button">Logout</button>
           <button class="ghost-button" id="welcomeSettingsBtn" type="button">Message Settings</button>
@@ -1481,6 +1498,6 @@
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="supabase-config.js"></script>
-    <script src="app.js?v=20261022-admission-batch-whatsapp"></script>
+    <script src="app.js?v=20261216-centers"></script>
   </body>
 </html>
