@@ -226,6 +226,26 @@ body:not(.choosing-center) .center-grid {
   .center-grid span { width: 54px; height: 54px; font-size: 28px; margin: 0; }
 }
 
+#monitor { min-width: 0; margin: 18px 0; }
+.mon-bar, #monStats { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-bottom:18px; }
+.mon-bar label { flex:1 1 175px; min-width:0; }
+.mon-bar select, .mon-bar input { width:100%; }
+#monStats button {
+  flex:1 1 112px; text-align:left; padding:12px; border-radius:8px;
+  background:white; border:1px solid var(--line); color:var(--ink); min-height:94px;
+}
+#monStats button[aria-pressed="true"] { background:#185d58; color:white; }
+#monStats strong { display:block; font-size:22px; margin:4px 0; }
+#monStats button[data-view="Overdue"]:not([aria-pressed="true"]) {color:#ab2939;}
+.mon-scroll { max-height:65vh; overflow:auto; background:white; border:1px solid var(--line); }
+.mon-scroll table { border-collapse:collapse; width:100%; font-size:14px; }
+.mon-scroll td,.mon-scroll th { white-space:nowrap; padding:10px; border-bottom:1px solid var(--line); text-align:left; }
+.mon-scroll th { background:#eaf1f6; position:sticky; top:0; }
+.mon-scroll select { max-width:180px; padding:6px; width:auto; }
+#scanner { width:min(500px,95%); padding:16px; }
+#scanner video { width:100%; max-height:60vh; }
+#scanner p { font-weight:700; }
+
 .landing-desk-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(210px, 1fr));

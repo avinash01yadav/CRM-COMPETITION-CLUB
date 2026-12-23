@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
-    <link rel="stylesheet" href="styles.css?v=20261216-centers" />
+    <link rel="stylesheet" href="styles.css?v=monitor1" />
   </head>
   <body class="landing-mode choosing-center">
     <main class="app-shell">
@@ -31,6 +31,10 @@
           <button class="ghost-button" type="button" data-switch-center>Change Center</button>
         </div>
         <div class="landing-desk-grid">
+          <button class="desk-card" data-landing-desk="monitor" type="button">
+            <span>Student &amp; Fee Monitoring Desk</span>
+            <small>Batch strength, attendance and weekly dues</small>
+          </button>
           <button class="desk-card" data-landing-desk="enquiry" type="button">
             <span>Enquiry Desk</span>
             <small>New enquiries and mark demo</small>
@@ -118,6 +122,17 @@
         <input id="searchInput" type="search" placeholder="Search by ID, name, phone, course, status" />
       </section>
 
+      <section id="monitor" class="hidden">
+        <div class="mon-bar">
+          <label>Batch<select id="monBatch"></select></label>
+          <label>Attendance date<input type="date" id="monDate"></label>
+          <button class="primary-button" id="monScan">Scan ID cards</button>
+          <button class="ghost-button" id="monPdf">Weekly fee PDF</button>
+          <button class="ghost-button" id="monShare">Share PDF</button>
+        </div>
+        <div id="monStats"></div>
+        <div id="monContent"></div>
+      </section>
       <section class="metrics enquiry-desk pipeline-desk" aria-label="Enquiry and demo summary">
         <article>
           <span id="totalCount">0</span>
@@ -418,6 +433,7 @@
           <label><input type="checkbox" value="demo" /> Demo Desk</label>
           <label><input type="checkbox" value="student" /> Student Desk</label>
           <label><input type="checkbox" value="books" /> Books Distribution</label>
+          <label><input type="checkbox" value="monitor" /> Student &amp; Fee Monitoring</label>
           <label><input type="checkbox" value="scheduler" /> Scheduler Desk</label>
           <label><input type="checkbox" value="material" /> Study Material</label>
         </div>
@@ -1498,6 +1514,14 @@
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="supabase-config.js"></script>
-    <script src="app.js?v=20261216-centers"></script>
+    <dialog id="scanner">
+      <form method="dialog"><button class="ghost-button">Close scanner</button></form>
+      <video playsinline muted autoplay></video>
+      <p role="status"></p>
+    </dialog>
+    <script src="assets/qrcode.js"></script>
+    <script src="assets/jsQR.js"></script>
+    <script src="assets/jspdf.js"></script>
+    <script src="app.js?v=monitor1"></script>
   </body>
 </html>

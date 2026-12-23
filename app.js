@@ -78,6 +78,19 @@ let currentUser = loadCurrentUser();
 let activeFilter = "all";
 let activeFeeFilter = "dateWise";
 let activeDesk = "admission";
+const monitor = document.querySelector("#monitor");
+const monDate = document.querySelector("#monDate");
+const monBatch = document.querySelector("#monBatch");
+const scanner = document.querySelector("#scanner");
+let monView = "Students";
+let attendance = {};
+let attendanceReady = false;
+monDate.value = monDate.max = todayPlus(0);
+monDate.onchange = loadRegister;
+monBatch.onchange = renderMonitor;
+document.querySelector("#monPdf").onclick = () => weeklyPdf(false);
+document.querySelector("#monShare").onclick = () => weeklyPdf(true);
+document.querySelector("#monScan").onclick = scanCards;
 const openMaterialFolders = new Set();
 let photoCropResolve = null;
 let photoCropReject = null;
@@ -502,10 +515,10 @@ async function syncFromSupabase() {
   render();
 }
 
-async function saveLeadsToSupabase() {
+async function saveLeadsToSupabase(records = leads) {
   if (!supabaseClient) return;
 
-  const rows = leads.map((lead) => ({
+  const rows = records.map((lead) => ({
     id: lead.id,
     student_id: lead.studentId || null,
     data: lead,
@@ -605,6 +618,7 @@ async function syncMastersFromSupabase() {
   localStorage.setItem(schedulerMastersStorageKey, JSON.stringify(schedulerMasters));
   renderSchedulerMasters();
   renderSchedules();
+  if (activeDesk === "monitor") renderMonitor();
 }
 
 async function saveMastersToSupabase() {
@@ -737,7 +751,7 @@ function persistSettings() {
 }
 
 function render() {
-  refreshMonthlyFeeCycles();
+  if (activeDesk === "monitor") renderMonitor();
   renderMetrics();
   updateReportPreview();
   renderFeeFollowup();
@@ -847,6 +861,7 @@ function getDeskLabel(desk) {
     admission: "Admission Desk",
     student: "Student Desk",
     books: "Books Distribution",
+    monitor: "Student & Fee Monitoring Desk",
     scheduler: "Scheduler Desk",
     material: "Study Material"
   };
@@ -950,10 +965,16 @@ function switchDesk(desk) {
   document.querySelector("#booksDeskBtn").classList.toggle("active", desk === "books");
   document.querySelector("#schedulerDeskBtn").classList.toggle("active", desk === "scheduler");
   document.querySelector("#materialDeskBtn").classList.toggle("active", desk === "material");
-  document.querySelector(".topbar h1").textContent = desk === "enquiry" ? "Enquiry Desk" : desk === "demo" ? "Demo Desk" : desk === "admission" ? "Admission Desk" : desk === "student" ? "Student Desk" : desk === "books" ? "Books Distribution" : desk === "material" ? "Study Material Desk" : "Scheduler Desk";
+  document.querySelector(".topbar h1").textContent = getDeskLabel(desk);
+  monitor.classList.toggle("hidden", desk !== "monitor");
+  if (desk === "monitor") {
+    elements.searchInput.value = "";
+    monDate.value = monDate.max = todayPlus(0);
+    loadRegister();
+  }
   document.querySelector("#newLeadBtn").hidden = desk !== "enquiry";
   document.querySelector("#exportBtn").hidden = desk !== "enquiry" && desk !== "demo";
-  document.querySelector("#welcomeSettingsBtn").hidden = desk === "student" || desk === "books" || desk === "material";
+  document.querySelector("#welcomeSettingsBtn").hidden = ["student","books","material","monitor"].includes(desk);
   document.querySelector("#loginManagerBtn").hidden = currentUser?.role !== "admin";
   if (desk === "enquiry" || desk === "demo" || desk === "admission") {
     render();
@@ -1468,7 +1489,10 @@ function moveStudentBackToAdmissionDesk(id) {
   lead.feePlan = "monthly";
   lead.monthlyFee = String(monthlyFee);
   lead.monthlyFeeDeposit = "0";
-  lead.monthlyDueDate = lead.monthlyDueDate || todayPlus(0);
+  const start = admissionDay(lead) || todayPlus(0);
+  lead.monthlyCursor = Math.max(1, monthDistance(start, todayPlus(0)));
+  lead.monthlyCredit = 0;
+  lead.monthlyDueDate = addMonths(start, lead.monthlyCursor);
   lead.pendingFee = String(monthlyFee);
   lead.pendingFeeDate = lead.monthlyDueDate;
   lead.followupDate = lead.monthlyDueDate;
@@ -2098,6 +2122,7 @@ function buildIdCardHtml(lead, validity) {
           <p><b>Emergency</b><span>${escapeHtml(lead.emergencyPhone || lead.phone || "")}</span></p>
         </div>
       </div>
+      <div style="text-align:center">${cardCode(lead)}</div>
       <div class="id-card-address">${escapeHtml(lead.address || "Competition Club")}</div>
       <div class="id-card-foot">
         <span>Issued by</span>
@@ -2485,7 +2510,7 @@ function renderFeeCard(lead) {
           <span>${escapeHtml(lead.course)}</span>
           <span>${escapeHtml(lead.phone)}</span>
           ${isMonthlyFeeStudent(lead) ? `<span>Monthly: Rs ${monthlyFee.toLocaleString("en-IN")}</span>` : `<span>Total: Rs ${totalFee.toLocaleString("en-IN")}</span>`}
-          ${isMonthlyFeeStudent(lead) ? `<span>Monthly deposit: Rs ${getMoney(lead.monthlyFeeDeposit).toLocaleString("en-IN")}</span>` : `<span>Discount: Rs ${discount.toLocaleString("en-IN")}</span>`}
+          ${isMonthlyFeeStudent(lead) ? `<span>Paid this cycle: Rs ${formatMoney(cycleDeposit(lead))}</span>` : `<span>Discount: Rs ${discount.toLocaleString("en-IN")}</span>`}
           ${!isMonthlyFeeStudent(lead) ? `<span>Deposit: Rs ${deposit.toLocaleString("en-IN")}</span>` : ""}
           <span>Pending: Rs ${pendingFee.toLocaleString("en-IN")}</span>
           ${getFeeDueDate(lead) && (pendingFee > 0 || isMonthlyFeeStudent(lead)) ? `<span>${isMonthlyFeeStudent(lead) && pendingFee <= 0 ? "Next due" : "Due"}: ${formatDate(getFeeDueDate(lead))}</span>` : ""}
@@ -2591,7 +2616,7 @@ function openFeeEditDialog(id) {
   `;
   document.querySelector("#feeEditTotalFee").value = formatMoney(lead.totalFee || lead.fees);
   document.querySelector("#feeEditDiscount").value = formatMoney(lead.discount);
-  document.querySelector("#feeEditDeposit").value = formatMoney(isMonthlyFeeStudent(lead) ? lead.monthlyFeeDeposit || lead.feeDeposit : lead.feeDeposit);
+  document.querySelector("#feeEditDeposit").value = formatMoney(isMonthlyFeeStudent(lead) ? cycleDeposit(lead) : lead.feeDeposit);
   document.querySelector("#feeEditPending").value = formatMoney(pending);
   document.querySelector("#feeEditAdmissionPaymentMode").value = lead.paymentMode || "-";
   document.querySelector("#feeEditAdmissionTransactionId").value = lead.transactionId || "-";
@@ -2611,7 +2636,7 @@ function closeFeeEditDialog() {
 }
 
 function buildFeeEditInstallmentSummary(lead) {
-  const installments = Array.isArray(lead.pendingInstallments)
+  const installments = isMonthlyFeeStudent(lead) ? feeRows(lead) : Array.isArray(lead.pendingInstallments)
     ? lead.pendingInstallments.filter((item) => getMoney(item.amount) > 0 || item.date)
     : [];
   const payments = Array.isArray(lead.feePayments) ? lead.feePayments : [];
@@ -2677,13 +2702,7 @@ function saveFeeEditPayment(event) {
   }
 
   if (isMonthlyFeeStudent(lead)) {
-    lead.monthlyFeeDeposit = String(getMoney(lead.monthlyFeeDeposit) + amount);
-    lead.pendingFee = calculatePendingFee(lead);
-    if (getPendingFee(lead) <= 0) {
-      lead.monthlyDueDate = addMonths(lead.monthlyDueDate || paymentDate || todayPlus(0), 1);
-      lead.pendingFeeDate = "";
-      lead.followupDate = lead.monthlyDueDate;
-    }
+    applyMonthlyPayment(lead, amount);
   } else {
     lead.feeDeposit = String(getMoney(lead.feeDeposit) + amount);
     lead.pendingFee = calculatePendingFee(lead);
@@ -2854,6 +2873,9 @@ function saveEnrollmentDetails(event) {
   const firstDue = installments.find((item) => getMoney(item.amount) > 0 && item.date);
   if (feePlan === "monthly") {
     const monthlyDueDate = firstDue?.date || addMonths(enrolledDate, 1);
+    lead.monthlyCursor = pendingFee > 0 ? 0 : 1;
+    lead.monthlyCredit = pendingFee > 0 ? getMoney(lead.feeDeposit) : 0;
+    lead.firstBalanceDate = monthlyDueDate;
     lead.monthlyDueDate = monthlyDueDate;
     lead.pendingFeeDate = pendingFee > 0 ? monthlyDueDate : "";
     lead.followupDate = monthlyDueDate;
@@ -3004,7 +3026,8 @@ function openFeeReceiptEdit() {
   document.querySelector("#receiptEditValidityDate").value = lead.validityDate || lead.idCardValidity || "";
   document.querySelector("#receiptEditTotalFee").value = isMonthlyFeeStudent(lead) ? lead.monthlyFee ?? lead.totalFee ?? "" : lead.totalFee ?? lead.fees ?? "";
   document.querySelector("#receiptEditDiscount").value = lead.discount || "";
-  document.querySelector("#receiptEditFeeDeposit").value = isMonthlyFeeStudent(lead) ? lead.monthlyFeeDeposit ?? "0" : lead.feeDeposit ?? "0";
+  document.querySelector("#receiptEditFeeDeposit").value = isMonthlyFeeStudent(lead) ? cycleDeposit(lead) : lead.feeDeposit ?? "0";
+  document.querySelector("#receiptEditPendingDate").readOnly = isMonthlyFeeStudent(lead) && monthlyState(lead).cursor > 0;
   document.querySelector("#receiptEditPendingFee").value = getPendingFee(lead);
   document.querySelector("#receiptEditPendingDate").value = getFeeDueDate(lead) || "";
   document.querySelector("#receiptEditPaymentMode").value = lead.paymentMode || "Cash";
@@ -3022,7 +3045,9 @@ function updateReceiptEditPendingFee() {
   const totalFee = getMoney(document.querySelector("#receiptEditTotalFee").value);
   const discount = getMoney(document.querySelector("#receiptEditDiscount").value);
   const deposit = getMoney(document.querySelector("#receiptEditFeeDeposit").value);
-  const pending = Math.max(totalFee - discount - deposit, 0);
+  const pending = isMonthlyFeeStudent(lead)
+    ? getPendingFee(editedMonthly(lead,totalFee,discount,deposit))
+    : Math.max(totalFee - discount - deposit, 0);
   document.querySelector("#receiptEditPendingFee").value = pending;
 }
 
@@ -3051,6 +3076,7 @@ function saveFeeReceiptEdit(event) {
     return;
   }
 
+  if (isMonthlyFeeStudent(lead)) Object.assign(lead,editedMonthly(lead,totalFee,discount,deposit));
   lead.studentName = document.querySelector("#receiptEditStudentName").value.trim();
   lead.studentId = document.querySelector("#receiptEditStudentId").value.replace(/\D/g, "");
   lead.phone = document.querySelector("#receiptEditPhone").value.trim();
@@ -3066,7 +3092,8 @@ function saveFeeReceiptEdit(event) {
   if (isMonthlyFeeStudent(lead)) {
     lead.monthlyFee = totalFee;
     lead.monthlyFeeDeposit = deposit;
-    lead.monthlyDueDate = pendingDate || lead.monthlyDueDate || "";
+    if (!lead.monthlyCursor) lead.firstBalanceDate = pendingDate || addMonths(lead.enrolledDate,1);
+    lead.monthlyDueDate = getFeeDueDate(lead);
   }
   lead.pendingFee = String(getMoney(pendingFee));
   lead.pendingFeeDate = getMoney(pendingFee) > 0 ? pendingDate : "";
@@ -3118,7 +3145,7 @@ function buildFeeReceiptHtml(lead, receiptRecord = null) {
   const discount = getMoney(lead.discount);
   const payable = Math.max(totalFee - discount, 0);
   const paid = getMoney(record.amount);
-  const totalPaid = getMoney(isMonthlyFeeStudent(lead) ? lead.monthlyFeeDeposit : lead.feeDeposit);
+  const totalPaid = isMonthlyFeeStudent(lead) ? cycleDeposit(lead) : getMoney(lead.feeDeposit);
   const pending = getPendingFee(lead);
   const validityDisplay = getValidityDisplay(lead);
   const installments = Array.isArray(lead.pendingInstallments) ? lead.pendingInstallments.filter((item) => getMoney(item.amount) > 0 || item.date) : [];
@@ -3584,7 +3611,7 @@ function openPendingFeeScheduleDialog(id) {
     <span>Pending: Rs ${pending.toLocaleString("en-IN")}</span>
   `;
   document.querySelector("#studentPendingInstallmentList").innerHTML = "";
-  addStudentPendingInstallmentRow({ amount: String(pending), date: lead.pendingFeeDate || todayPlus(7) });
+  addStudentPendingInstallmentRow({ amount: String(pending), date: getFeeDueDate(lead) || todayPlus(7) });
   elements.studentFeeScheduleDialog.showModal();
 }
 
@@ -5801,7 +5828,7 @@ function fillTemplate(template, lead) {
     .replaceAll("{pendingFee}", formatMoney(getPendingFee(lead)))
     .replaceAll("{pendingFeeDate}", getFeeDueDate(lead) ? formatDate(getFeeDueDate(lead)) : "the due date")
     .replaceAll("{monthlyFee}", formatMoney(lead.monthlyFee))
-    .replaceAll("{monthlyDueDate}", lead.monthlyDueDate ? formatDate(lead.monthlyDueDate) : "the monthly due date")
+    .replaceAll("{monthlyDueDate}", getFeeDueDate(lead) ? formatDate(getFeeDueDate(lead)) : "the monthly due date")
     .replaceAll("{phone}", lead.phone || "")
     .replaceAll("{channelInvite}", channelInvite)
     .replaceAll("{channelLink}", settings.whatsappChannelLink || "")
@@ -5820,26 +5847,370 @@ function calculatePendingFee(lead) {
   return Math.max(total - discount - deposit, 0);
 }
 
-function refreshMonthlyFeeCycles() {
-  let changed = false;
-  leads.forEach((lead) => {
-    if (!isMonthlyFeeStudent(lead) || lead.status !== "enrolled") return;
-    if (!lead.monthlyDueDate) {
-      lead.monthlyDueDate = addMonths(lead.enrolledDate || getDateOnly(lead.createdAt) || todayPlus(0), 1);
-      changed = true;
+async function weeklyPdf(share) {
+  if (!window.jspdf) return alert("PDF library missing. Check assets/jspdf.js");
+  const today = todayPlus(0);
+  const next = getWeekRange(todayPlus(7));
+  const rows = roster().filter(selectedBatch).flatMap(l => feeRows(l,next.end).map(r => ({...r,l})))
+    .sort((a,b) => a.date.localeCompare(b.date));
+  const fileName = center + "-fees-" + today + ".pdf";
+  const pdf = new window.jspdf.jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
+  let y;
+  const text = (s,x,w) => {
+    const lines = pdf.splitTextToSize(String(s || "-"),w);
+    pdf.text(lines.length > 1 ? lines[0] + "..." : lines[0],x,y);
+  };
+  const header = () => {
+    pdf.setFontSize(16);
+    pdf.setTextColor(33,52,85);
+    pdf.text("Competition Club | Weekly fee report",12,15);
+    pdf.setFontSize(10);
+    y = 23;
+    text(document.querySelector("[data-center-label]").textContent + " | " + monBatch.selectedOptions[0].text + " | " + formatDate(today),12,255);
+    pdf.text(String(pdf.getNumberOfPages()),278,15);
+    y = 34;
+  };
+  header();
+  const groups = [
+    ["Overdue",r => r.date && r.date < today],
+    ["Due today",r => r.date === today],
+    ["Rest of this week",r => r.date > today && r.date < next.start],
+    ["Next week: " + formatDate(next.start) + " to " + formatDate(next.end),r => r.date >= next.start && r.date <= next.end],
+    ["Missing date",r => !r.date]
+  ];
+  for (const [label,match] of groups) {
+    const list = rows.filter(match);
+    if (!list.length && ["Missing date","Rest of this week"].includes(label)) continue;
+    const columns = [13,43,70,129,164,223,251,289];
+    const line = values => {
+      values.forEach((v,i) => text(v,columns[i],columns[i+1]-columns[i]-4));
+      y += 7;
+    };
+    const section = () => {
+      if (y > 167) { pdf.addPage(); header(); }
+      pdf.setFillColor(230,240,244);
+      pdf.rect(11,y-5,275,8,"F");
+      pdf.setFont("helvetica","bold");
+      pdf.text(label + " | " + list.length + " dues | Rs " + formatMoney(list.reduce((n,r)=>n+r.amount,0)),13,y);
+      y += 9;
+      line(["Due date","Roll no.","Student","Phone","Batch","Plan","Amount (Rs)"]);
+      pdf.setFont("helvetica","normal");
+    };
+    section();
+    for (const {l,date,amount} of list) {
+      if (y > 191) section();
+      line([date,l.studentId,l.studentName,l.phone,batchOf(l)?.batchName || "Unassigned",isMonthlyFeeStudent(l)?"Monthly":"Course",formatMoney(amount)]);
     }
-    if (lead.monthlyDueDate <= todayPlus(0) && getPendingFee(lead) <= 0) {
-      lead.monthlyFeeDeposit = "0";
-      lead.pendingFee = String(calculatePendingFee(lead));
-      lead.pendingFeeDate = lead.monthlyDueDate;
-      lead.followupDate = lead.monthlyDueDate;
-      changed = true;
+    y += 6;
+  }
+  if (y > 187) { pdf.addPage(); header(); }
+  pdf.setFont("helvetica","bold");
+  const target = rows.filter(r => r.date && r.date <= next.end).reduce((n,r) => n + r.amount,0);
+  pdf.text("Total dated dues through " + formatDate(next.end) + " (including overdue): Rs " + formatMoney(target),13,y);
+  if (share) {
+    const file = new File([pdf.output("blob")],fileName,{type:"application/pdf"});
+    if (navigator.canShare?.({files:[file]})) {
+      try { await navigator.share({files:[file]}); return; }
+      catch (e) { if (e.name === "AbortError") return; }
     }
+    alert("Attach the downloaded PDF in WhatsApp.");
+  }
+  pdf.save(fileName);
+}
+
+
+function roster() {
+  return getBooksDistributionStudents().filter(l => !l.deleted);
+}
+
+function batchOf(l) {
+  return schedulerMasters.batches.find(b => b.id === l.admissionBatchId ||
+    (!l.admissionBatchId && b.batchName === l.admissionBatchName));
+}
+
+function selectedBatch(l) {
+  return !monBatch.value || (batchOf(l)?.id || "none") === monBatch.value;
+}
+
+function activeStudent(l) {
+  return !l.studentStatus || l.studentStatus === "Active";
+}
+
+function renderMonitor() {
+  const people = roster();
+  const batches = schedulerMasters.batches;
+  const previous = monBatch.value;
+  const options = '<option value="none">Unassigned</option>' + batches.map(b =>
+    `<option value="${escapeHtml(b.id)}">${escapeHtml(b.batchName)}</option>`).join("");
+  monBatch.innerHTML = '<option value="">All batches</option>' + options;
+  monBatch.value = previous;
+  const today = todayPlus(0);
+  const until = todayPlus(7);
+  const items = people.filter(selectedBatch).filter(l =>
+    [l.studentName,l.phone,l.course,l.studentId,l.studentStatus,batchOf(l)?.batchName].join(" ").toLowerCase().includes(getDeskSearch()));
+  const present = l => attendance[l.id]?.mark === "Present";
+  const pending = l => getPendingFee(l);
+  const totals = list => formatMoney(list.reduce((n,l) => n + pending(l), 0));
+  const dues = items.flatMap(l => feeRows(l, until).map(r => ({ ...r, lead:l })))
+    .sort((a,b) => a.date.localeCompare(b.date));
+  const tabs = {
+    Students: items,
+    Active: items.filter(activeStudent),
+    Present: items.filter(present),
+    Monthly: items.filter(isMonthlyFeeStudent),
+    Pending: items.filter(hasFeePending),
+    Overdue: dues.filter(r => r.date && r.date < today),
+    Today: dues.filter(r => r.date === today),
+    "Next 7 days": dues.filter(r => r.date > today && r.date <= until)
+  };
+  const statistics = document.querySelector("#monStats");
+  statistics.innerHTML = Object.entries(tabs).map(([key,list]) => {
+    const sum = list.reduce((n,r) => n + (r.lead ? r.amount : 0), 0);
+    return `<button data-view="${key}" aria-pressed="${key === monView}">${key}
+      <strong>${new Set(list.map(x => (x.lead || x).id)).size}</strong>
+      ${key === "Pending" ? "Rs " + totals(list) : sum ? "Rs " + formatMoney(sum) : ""}</button>`;
+  }).join("");
+  statistics.onclick = e => {
+    const btn = e.target.closest("[data-view]");
+    if (btn) { monView = btn.dataset.view; renderMonitor(); }
+  };
+  const panel = document.querySelector("#monContent");
+  const table = (headers, rows) => `<div class="mon-scroll"><table><thead><tr>${headers.map(h => "<th>"+h+"</th>").join("")}</tr></thead>
+    <tbody>${rows.join("") || '<tr><td colspan="9">No matching records</td></tr>'}</tbody></table></div>`;
+  const summary = [...batches, {id:"none",batchName:"Unassigned"}].map(b => {
+    const group = items.filter(l => (batchOf(l)?.id || "none") === b.id);
+    if (monBatch.value && monBatch.value !== b.id) return "";
+    return `<tr><td><button class="small-button" data-group="${escapeHtml(b.id)}">${escapeHtml(b.batchName)}</button></td>
+      <td>${group.length}</td><td>${group.filter(activeStudent).length}</td><td>${attendanceReady ? group.filter(present).length : "-"}</td>
+      <td>${group.filter(isMonthlyFeeStudent).length}</td><td>${group.filter(hasFeePending).length}</td><td>Rs ${totals(group)}</td></tr>`;
   });
-  if (changed) persist();
+  const rows = tabs[monView].map(entry => {
+    const l = entry.lead || entry;
+    const mark = attendance[l.id];
+    const date = entry.lead ? entry.date : getFeeDueDate(l);
+    const code = escapeHtml(l.id);
+    return `<tr data-person="${code}">
+      <td><b>${escapeHtml(l.studentName)}</b><br>${escapeHtml(l.studentId)} | ${escapeHtml(l.phone || "")}<br>${escapeHtml(l.course || "")}</td>
+      <td><select aria-label="Assign batch" data-field="batch">${options}</select></td>
+      <td><select aria-label="Student status" data-field="status"><option>Active</option><option>Inactive</option><option>Completed</option><option>Left</option></select></td>
+      <td>${isMonthlyFeeStudent(l) ? "Monthly" : "Course"}<br><b>Rs ${formatMoney(entry.lead ? entry.amount : pending(l))}</b></td>
+      <td>${date ? formatDate(date) : "-"}</td>
+      <td><select aria-label="Attendance" data-field="attendance" ${!attendanceReady || admissionDay(l) > monDate.value ? "disabled" : ""}>
+        <option>Unmarked</option><option>Present</option><option>Absent</option></select>
+        ${escapeHtml(mark?.time || "")}</td>
+      <td><button class="small-button" data-card>Print QR</button></td></tr>`;
+  });
+  panel.innerHTML = "<h3>Batch strength</h3>" + table(["Batch","Enrolled","Active","Present","Monthly","Pending","Balance"],summary) +
+    `<h3>${monView} | ${formatDate(monDate.value)} attendance</h3>` +
+    table(["Student","Assign batch","Status","Fee","Due date","Attendance","ID"],rows);
+  panel.querySelectorAll("[data-person]").forEach(row => {
+    const l = people.find(p => p.id === row.dataset.person);
+    row.querySelector('[data-field="batch"]').value = batchOf(l)?.id || "none";
+    row.querySelector('[data-field="status"]').value = l.studentStatus || "Active";
+    row.querySelector('[data-field="attendance"]').value = attendance[l.id]?.mark || "Unmarked";
+  });
+  panel.onclick = e => {
+    if (e.target.dataset.group) {
+      monBatch.value = e.target.dataset.group;
+      monView = "Students";
+      renderMonitor();
+    }
+    if (e.target.hasAttribute("data-card")) {
+      const l = people.find(p => p.id === e.target.closest("tr").dataset.person);
+      const win = window.open("", "_blank");
+      if (win) {
+        win.document.write(`<title>Attendance QR</title><div style="text-align:center;font:16px Arial">Competition Club | ${center}<br>${cardCode(l)}<br>${escapeHtml(l.studentName)} | ${escapeHtml(l.studentId)}</div>`);
+        win.document.close();
+        win.print();
+      }
+    }
+  };
+  panel.onchange = async e => {
+    const l = people.find(p => p.id === e.target.closest("tr").dataset.person);
+    const { value, dataset } = e.target;
+    if (dataset.field === "attendance") return markStudent(l,value);
+    if (dataset.field === "batch") {
+      const batch = batches.find(b => b.id === value);
+      l.admissionBatchId = batch?.id || "";
+      l.admissionBatchName = batch?.batchName || "";
+    } else {
+      if (isMonthlyFeeStudent(l) && !activeStudent(l) && value === "Active" &&
+        !confirm("Resume monthly fees including any missed months?")) return renderMonitor();
+      l.studentStatus = value;
+      l.billingStopped = value === "Active" ? "" : l.billingStopped || today;
+    }
+    localStorage.setItem(storageKey, JSON.stringify(leads));
+    renderMonitor();
+    await saveLeadsToSupabase([l]);
+  };
+}
+
+let registerRequest = 0;
+async function loadRegister() {
+  const request = ++registerRequest;
+  if (!monDate.value || monDate.value > todayPlus(0)) monDate.value = todayPlus(0);
+  const key = "attendance_" + monDate.value;
+  attendanceReady = false;
+  attendance = JSON.parse(localStorage.getItem(prefix + key) || "{}");
+  renderMonitor();
+  if (supabaseClient) {
+    const { data,error } = await selectCenterRows(supabaseMasterTable,"data").eq("master_type",key);
+    if (request !== registerRequest) return;
+    if (error) return alert("Attendance sync failed. Check connection and reopen the desk.");
+    attendance = Object.fromEntries(data.map(row => [row.data.student,row.data]));
+    localStorage.setItem(prefix + key,JSON.stringify(attendance));
+  }
+  attendanceReady = true;
+  renderMonitor();
+}
+
+async function markStudent(l,mark,scan=false) {
+  const date = monDate.value;
+  if (!attendanceReady || date > todayPlus(0) || admissionDay(l) > date) return "Check date or connection";
+  const key = "attendance_" + date;
+  const record = { student:l.id, batch:batchOf(l)?.id, mark, date, time:mark === "Unmarked" ? "" : getCurrentTimeInput(), by:currentUser.loginId };
+  if (supabaseClient) {
+    const {error} = await upsertCenterRows(supabaseMasterTable,[{
+      id:key + ":" + l.id,master_type:key,data:record,updated_at:new Date().toISOString()
+    }]);
+    if (error) {
+      renderMonitor();
+      if (!scan) alert("Attendance not saved. Try again.");
+      return "Not saved. Try again.";
+    }
+  }
+  if (date === monDate.value) {
+    attendance[l.id] = record;
+    localStorage.setItem(prefix + key,JSON.stringify(attendance));
+    renderMonitor();
+  }
+  return l.studentName + " | " + mark;
+}
+
+function cardCode(l) {
+  if (!window.qrcode) return "QR library missing";
+  const qr = window.qrcode(0,"M");
+  qr.addData("CC:" + center + ":" + l.id);
+  qr.make();
+  return qr.createSvgTag(3,12);
+}
+
+async function scanCards() {
+  if (!attendanceReady || monDate.value !== todayPlus(0)) return alert("Select today's attendance date and wait for sync.");
+  const video = scanner.querySelector("video");
+  const status = scanner.querySelector("p");
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d",{willReadFrequently:true});
+  scanner.showModal();
+  status.textContent = "Starting camera...";
+  scanner.onclose = () => video.srcObject?.getTracks().forEach(t => t.stop());
+  try {
+    if (!window.jsQR) throw Error("QR library missing");
+    video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});
+    if (!scanner.open) return scanner.onclose();
+    await video.play();
+    status.textContent = "Ready to scan";
+    while (scanner.open && monDate.value === todayPlus(0)) {
+      canvas.width = 560;
+      canvas.height = Math.round(560 * video.videoHeight / video.videoWidth);
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      const qr = window.jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+      if (qr) {
+        const l = roster().find(l => qr.data === "CC:" + center + ":" + l.id);
+        status.textContent = !l || !selectedBatch(l) || !activeStudent(l) ? "Not active in this batch" :
+          attendance[l.id]?.mark === "Present" ? l.studentName + " | Already marked" : await markStudent(l,"Present",true);
+      }
+      await new Promise(resolve => setTimeout(resolve,qr ? 1100 : 220));
+    }
+    scanner.close();
+  } catch {
+    scanner.onclose();
+    status.textContent = "Check camera permission and QR library, or mark manually.";
+  }
+}
+
+
+function admissionDay(lead) {
+  return lead.enrolledDate || getDateOnly(lead.createdAt) || "";
+}
+
+function monthDistance(start, end) {
+  return 12 * (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) +
+    Number(end.slice(5, 7)) - Number(start.slice(5, 7));
+}
+
+function cycleDeposit(lead) {
+  const {rate, credit} = monthlyState(lead);
+  return getPendingFee(lead) ? credit : rate;
+}
+
+function editedMonthly(lead,totalFee,discount,deposit) {
+  const state = monthlyState(lead);
+  const paid = getMoney(deposit);
+  const rate = getMoney(totalFee) - getMoney(discount);
+  const cycle = Math.max(0,state.cursor - (getPendingFee(lead) ? 0 : 1));
+  return { ...lead, monthlyFee:totalFee, discount, monthlyCursor:cycle + Number(paid >= rate),
+    monthlyCredit: paid >= rate ? 0 : paid };
+}
+
+// Cursor 0 is the admission balance. 1 is the first renewal, etc.
+// Older records store only the next unpaid month and its deposit.
+function monthlyState(lead) {
+  const due = lead.monthlyDueDate || lead.pendingFeeDate;
+  const start = admissionDay(lead) || due || todayPlus(0);
+  const rate = Math.max(0, getMoney(lead.monthlyFee || lead.totalFee || lead.fees) - getMoney(lead.discount));
+  const deposit = getMoney(lead.monthlyFeeDeposit === "" ? lead.feeDeposit : lead.monthlyFeeDeposit ?? lead.feeDeposit);
+  const partialAdmission = deposit < rate && deposit > 0 && !(lead.feePayments || []).length &&
+    deposit === getAdmissionPaymentAmount(lead) && (!due || due <= addMonths(start, 1));
+  const cursor = lead.monthlyCursor ?? (partialAdmission ? 0 : due ? Math.max(1, monthDistance(start, due)) : deposit < rate ? 0 : 1);
+  const credit = lead.monthlyCredit ?? (deposit >= rate ? 0 : deposit);
+  return { start, rate, cursor, credit };
+}
+
+function feeRows(lead, through = todayPlus(0)) {
+  const rows = [];
+  if (isMonthlyFeeStudent(lead)) {
+    const { start, rate, cursor, credit } = monthlyState(lead);
+    if (!rate) return rows;
+    const cutoff = lead.billingStopped && lead.billingStopped < through ? lead.billingStopped : through;
+    const last = monthDistance(start, cutoff);
+    for (let i = cursor; i <= last || i === 0; i++) {
+      const date = i === 0 ? lead.firstBalanceDate || lead.pendingFeeDate || addMonths(start, 1) : addMonths(start, i);
+      if (i && date > cutoff) break;
+      const amount = rate - (i === cursor ? credit : 0);
+      if (amount > 0) rows.push({ date, amount, cycle: i });
+    }
+    return rows;
+  }
+  let balance = getPendingFee(lead);
+  const fallback = admissionDay(lead) ? addMonths(admissionDay(lead), 1) : "";
+  for (const item of lead.pendingInstallments || []) {
+    const amount = Math.min(balance, getMoney(item.amount));
+    if (amount) rows.push({ date: item.date || lead.pendingFeeDate || fallback, amount });
+    balance -= amount;
+  }
+  if (balance > 0) rows.push({ date: lead.pendingFeeDate || fallback, amount: balance });
+  return rows.sort((a,b) => a.date.localeCompare(b.date));
+}
+
+function applyMonthlyPayment(lead, amount) {
+  const { rate, cursor, credit, start } = monthlyState(lead);
+  const paid = Math.round((credit + amount) * 100);
+  const cents = Math.round(rate * 100);
+  if (!cents) return;
+  lead.monthlyCursor = cursor + Math.floor(paid / cents);
+  lead.monthlyCredit = (paid % cents) / 100;
+  lead.monthlyDueDate = lead.monthlyCursor ? addMonths(start, lead.monthlyCursor) : lead.firstBalanceDate || lead.pendingFeeDate || addMonths(start, 1);
+  lead.pendingFee = getPendingFee(lead);
+  lead.monthlyFeeDeposit = String(lead.pendingFee ? lead.monthlyCredit : rate);
+  lead.pendingFeeDate = lead.pendingFee ? lead.monthlyDueDate : "";
+  lead.followupDate = lead.monthlyDueDate;
 }
 
 function getPendingFee(lead) {
+  if (isMonthlyFeeStudent(lead) && lead.status === "enrolled") {
+    return feeRows(lead).reduce((sum, row) => sum + row.amount, 0);
+  }
   if (!isMonthlyFeeStudent(lead)) {
     const hasFeeFormulaInputs = getMoney(lead.totalFee || lead.fees) > 0 || getMoney(lead.feeDeposit) > 0 || getMoney(lead.discount) > 0;
     if (hasFeeFormulaInputs) return calculatePendingFee(lead);
@@ -5889,7 +6260,14 @@ function getBooksDistributionStudents() {
 }
 
 function getFeeDueDate(lead) {
-  return isMonthlyFeeStudent(lead) ? lead.monthlyDueDate : lead.pendingFeeDate;
+  if (isMonthlyFeeStudent(lead)) {
+    const {start, cursor, rate} = monthlyState(lead);
+    if (!rate) return "";
+    if (!cursor) return lead.firstBalanceDate || lead.pendingFeeDate || addMonths(start,1);
+    const date = addMonths(start,cursor);
+    return lead.billingStopped && date > lead.billingStopped ? "" : date;
+  }
+  return feeRows(lead)[0]?.date || "";
 }
 
 function isFeeDueSoon(lead) {
