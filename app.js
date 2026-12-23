@@ -5919,6 +5919,94 @@ async function weeklyPdf(share) {
 }
 
 
+function studentDetailsPdf(students) {
+  if (!students.length) return alert("No students in this list.");
+  if (!window.jspdf) return alert("PDF library missing. Check assets/jspdf.js");
+  const pdf = new window.jspdf.jsPDF({unit:"mm",format:"a4",compress:true});
+  const money = amount => "Rs " + formatMoney(amount);
+  const date = value => value ? formatSlashDate(value) : "Not recorded";
+  const branch = document.querySelector("[data-center-label]").textContent;
+  let y = 0;
+  function row(values, widths, heading = false) {
+    pdf.setFont("helvetica", heading ? "bold" : "normal");
+    pdf.setFontSize(heading ? 9 : 10);
+    const lines = values.map((v,i) => pdf.splitTextToSize(String(v || "-"), widths[i]-6));
+    const height = 5 + 4.5 * Math.max(...lines.map(a => a.length));
+    pdf.setFillColor(...(heading ? [225,239,239] : [248,249,252]));
+    pdf.rect(14,y,182,height,"F");
+    pdf.setTextColor(25,53,70);
+    let x = 14;
+    lines.forEach((part,i) => {
+      pdf.text(part,x+3,y+6);
+      x += widths[i];
+    });
+    y += height + 0.6;
+  }
+  for (const l of students) {
+    const monthly = isMonthlyFeeStudent(l);
+    const term = l.validityType || l.validityLabel ? getValidityDisplay(l) : monthly ? "Monthly" : "Not recorded";
+    const total = getMoney(monthly ? l.monthlyFee || l.totalFee || l.fees : l.totalFee || l.fees);
+    const payments = (l.feePayments || []).map(p => ({
+      type:"Payment",date:p.paymentDate,amount:getMoney(p.amount),mode:p.paymentMode,txn:p.transactionId
+    })).filter(p => p.amount > 0);
+    // Course feeDeposit includes later payments. Scheduled instalments are not receipts.
+    const first = getAdmissionPaymentAmount(l);
+    if (first) payments.unshift({type:"Admission",date:l.enrolledDate,amount:first,mode:l.paymentMode,txn:l.transactionId});
+    payments.sort((a,b) => (a.date || "9999").localeCompare(b.date || "9999"));
+    const paid = payments.reduce((sum,p) => sum + p.amount,0);
+    function page() {
+      if (y) pdf.addPage();
+      pdf.setFillColor(26,61,79);
+      pdf.rect(0,0,210,24,"F");
+      pdf.setTextColor(255);
+      pdf.setFont("helvetica","bold");
+      pdf.setFontSize(15);
+      pdf.text("Competition Club",14,11);
+      pdf.setFontSize(10);
+      pdf.text(branch,14,18);
+      pdf.text("Student details & payment history",196,11,{align:"right"});
+      pdf.text(date(todayPlus(0)),196,18,{align:"right"});
+      pdf.setTextColor(78,98,110);
+      pdf.setFontSize(9);
+      pdf.text("Confidential   |   Office copy",14,288);
+      pdf.text("Page " + pdf.getNumberOfPages(),196,288,{align:"right"});
+      y = 30;
+      row([l.studentName,"Roll no. " + (l.studentId || "-"),l.studentStatus || "Active"],[98,50,34],true);
+    }
+    page();
+    const fields = [
+      ["Admission",date(l.enrolledDate),"Validity",term],
+      ["Fee plan",monthly ? "Monthly" : "Course fee","Valid until",date(l.validityDate || l.idCardValidity)],
+      ["Course",l.course,"Batch",batchOf(l)?.batchName || l.admissionBatchName || "Unassigned"],
+      ["Student phone",l.phone,"Parent phone",l.parentPhone],
+      ["Parent",l.parentName,"Emergency",l.emergencyPhone],
+      ["Counsellor",l.counsellor || l.counselor,"Source",l.source]
+    ];
+    for (const field of fields) row(field,[34,57,32,59]);
+    if (l.address) row(["Address",l.address],[34,148]);
+    y += 5;
+    row([monthly ? "Monthly fee" : "Course fee","Discount","Net fee","Paid to date","Pending"],[38,34,36,38,36],true);
+    row([money(total),money(l.discount),money(Math.max(0,total-getMoney(l.discount))),money(paid),money(getPendingFee(l))],[38,34,36,38,36]);
+    const due = getFeeDueDate(l);
+    if (due) row(["Next / oldest due",date(due)],[45,137]);
+    const widths = [32,34,30,50,36];
+    function paymentHeader() {
+      y += 5;
+      row(["Paid on","Type","Mode","Transaction ID","Amount"],widths,true);
+    }
+    if (y > 247) page();
+    paymentHeader();
+    if (!payments.length) row(["No payments recorded"],[182]);
+    for (const p of payments) {
+      if (y > 258) { page(); paymentHeader(); }
+      row([date(p.date),p.type,p.mode,p.txn,money(p.amount)],widths);
+    }
+    if (y > 270) { page(); }
+    row(["Total recorded payments",money(paid)],[146,36],true);
+  }
+  pdf.save(center + "-student-details-" + todayPlus(0) + ".pdf");
+}
+
 function roster() {
   return getBooksDistributionStudents().filter(l => !l.deleted);
 }
@@ -5964,6 +6052,10 @@ function renderMonitor() {
     "Next 7 days": dues.filter(r => r.date > today && r.date <= until)
   };
   const statistics = document.querySelector("#monStats");
+  document.querySelector("#monDetails").onclick = () => {
+    const ids = new Set(tabs[monView].map(entry => (entry.lead || entry).id));
+    studentDetailsPdf(people.filter(l => ids.has(l.id)));
+  };
   statistics.innerHTML = Object.entries(tabs).map(([key,list]) => {
     const sum = list.reduce((n,r) => n + (r.lead ? r.amount : 0), 0);
     return `<button data-view="${key}" aria-pressed="${key === monView}">${key}
@@ -5990,7 +6082,8 @@ function renderMonitor() {
     const date = entry.lead ? entry.date : getFeeDueDate(l);
     const code = escapeHtml(l.id);
     return `<tr data-person="${code}">
-      <td><b>${escapeHtml(l.studentName)}</b><br>${escapeHtml(l.studentId)} | ${escapeHtml(l.phone || "")}<br>${escapeHtml(l.course || "")}</td>
+      <td><b>${escapeHtml(l.studentName)}</b><br>${escapeHtml(l.studentId)} | ${escapeHtml(l.phone || "")}<br>${escapeHtml(l.course || "")}
+        <br><button class="small-button" type="button" data-statement>Details PDF</button></td>
       <td><select aria-label="Assign batch" data-field="batch">${options}</select></td>
       <td><select aria-label="Student status" data-field="status"><option>Active</option><option>Inactive</option><option>Completed</option><option>Left</option></select></td>
       <td>${isMonthlyFeeStudent(l) ? "Monthly" : "Course"}<br><b>Rs ${formatMoney(entry.lead ? entry.amount : pending(l))}</b></td>
@@ -6010,6 +6103,9 @@ function renderMonitor() {
     row.querySelector('[data-field="attendance"]').value = attendance[l.id]?.mark || "Unmarked";
   });
   panel.onclick = e => {
+    if (e.target.hasAttribute("data-statement")) {
+      return studentDetailsPdf(people.filter(l => l.id === e.target.closest("tr").dataset.person));
+    }
     if (e.target.dataset.group) {
       monBatch.value = e.target.dataset.group;
       monView = "Students";
