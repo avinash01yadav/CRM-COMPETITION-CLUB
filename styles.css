@@ -226,6 +226,25 @@ body:not(.choosing-center) .center-grid {
   .center-grid span { width: 54px; height: 54px; font-size: 28px; margin: 0; }
 }
 
+#station { width:min(900px,94%); margin:0 auto; color:var(--ink); }
+#station [hidden] { display:none !important; }
+#station header { display:flex; align-items:center; gap:14px; padding:20px 0; border-bottom:1px solid var(--line); }
+#station header img { width:60px; border-radius:50%; }
+#station header strong { font-size:20px; }
+#lockStation { margin-left:auto; }
+#stationLogin { display:grid; gap:18px; max-width:390px; margin:12vh auto 0; }
+#station h1 { font-size:30px; line-height:1.2; margin:18px 0; overflow-wrap:anywhere; }
+#stationStatus, #checkin { text-align:center; font-size:18px; }
+#checkin { margin:6vh auto 0; }
+#checkin video { max-width:100%; max-height:48dvh; border-radius:8px; }
+#confirmation { padding:24px 10px; background:#e2f6ed; color:#10634a; border-radius:8px; }
+#confirmation img { width:125px; height:150px; object-fit:cover; border-radius:8px; }
+#confirmation strong { font-size:24px; overflow-wrap:anywhere; }
+#arrivals article { background:white; border-left:4px solid #b5313c; padding:15px; margin-bottom:10px; overflow-wrap:anywhere; }
+#arrivals article strong { display:block; margin-bottom:6px; }
+#arrivals article:first-child { background:#fff2e8; }
+@media(max-width:520px) { #station h1 {font-size:24px} #station header img {width:44px} }
+
 #monitor { min-width: 0; margin: 18px 0; }
 .mon-bar, #monStats { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-bottom:18px; }
 .mon-bar label { flex:1 1 175px; min-width:0; }
@@ -242,7 +261,16 @@ body:not(.choosing-center) .center-grid {
 .mon-scroll td,.mon-scroll th { white-space:nowrap; padding:10px; border-bottom:1px solid var(--line); text-align:left; }
 .mon-scroll th { background:#eaf1f6; position:sticky; top:0; }
 .mon-scroll select { max-width:180px; padding:6px; width:auto; }
-#scanner { width:min(500px,95%); padding:16px; }
+#scanner { width:min(560px,95%); padding:16px; overflow-wrap:anywhere; max-height:94dvh; }
+#scanner .dialog-header { display:flex; align-items:center; justify-content:space-between; padding:0; gap:8px; }
+#scanner h2 { font-size:20px; }
+#scanner [hidden], #monLookup[hidden] { display:none !important; }
+#scanInputs { margin:12px 0; }
+#scanInputs button[aria-pressed=true] { background:#185d58; color:white; }
+#scanResult .book-detail-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#scanResult .book-detail-grid div, #scanResult .book-payment-row div { min-width:0; }
+#scanResult .book-payment-row { gap:8px; }
+#scanNext { margin-top:14px; width:100%; }
 #scanner video { width:100%; max-height:60vh; }
 #scanner p { font-weight:700; }
 

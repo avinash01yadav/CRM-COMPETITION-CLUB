@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
-    <link rel="stylesheet" href="styles.css?v=monitor1" />
+    <link rel="stylesheet" href="styles.css?v=station1" />
   </head>
   <body class="landing-mode choosing-center">
     <main class="app-shell">
@@ -31,6 +31,12 @@
           <button class="ghost-button" type="button" data-switch-center>Change Center</button>
         </div>
         <div class="landing-desk-grid">
+          <button class="desk-card" data-station="kiosk" type="button">
+            <span>Attendance Kiosk</span><small>Student check-in</small>
+          </button>
+          <button class="desk-card" data-station="reception" type="button">
+            <span>Reception Alerts</span><small>Private fee notifications</small>
+          </button>
           <button class="desk-card" data-landing-desk="monitor" type="button">
             <span>Student &amp; Fee Monitoring Desk</span>
             <small>Batch strength, attendance and weekly dues</small>
@@ -126,7 +132,8 @@
         <div class="mon-bar">
           <label>Batch<select id="monBatch"></select></label>
           <label>Attendance date<input type="date" id="monDate"></label>
-          <button class="primary-button" id="monScan">Scan ID cards</button>
+          <button class="primary-button" id="monScan">Scan Attendance</button>
+          <button class="ghost-button" id="monLookup" hidden>Scan Student Details</button>
           <button class="ghost-button" id="monPdf">Weekly fee PDF</button>
           <button class="ghost-button" id="monShare">Share PDF</button>
           <button class="primary-button" id="monDetails" type="button">Student Details PDF</button>
@@ -394,7 +401,6 @@
             <input id="loginPassword" type="password" required />
           </label>
         </div>
-        <p class="helper-text">Default admin: Login ID admin, Password admin123</p>
         <div class="dialog-actions">
           <span></span>
           <div>
@@ -1516,13 +1522,49 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="supabase-config.js"></script>
     <dialog id="scanner">
-      <form method="dialog"><button class="ghost-button">Close scanner</button></form>
+      <form method="dialog" class="dialog-header"><h2 id="scanTitle"></h2><button class="ghost-button">Close</button></form>
+      <div id="scanInputs">
+        <button class="ghost-button" type="button" id="scanCamera">Camera</button>
+        <button class="ghost-button" type="button" id="scanReader">USB / Bluetooth</button>
+      </div>
+      <form id="readerForm" hidden>
+        <label>Scanner input<input id="readerCode" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none"></label>
+      </form>
       <video playsinline muted autoplay></video>
       <p role="status"></p>
+      <div id="scanResult"></div>
+      <button type="button" id="scanNext" class="primary-button" hidden>Scan next student</button>
     </dialog>
     <script src="assets/qrcode.js"></script>
     <script src="assets/jsQR.js"></script>
     <script src="assets/jspdf.js"></script>
-    <script src="app.js?v=student-details-2"></script>
+    <template id="stationTemplate">
+      <main id="station">
+        <header><img src="assets/logo.jpeg" alt="Competition Club"><div><strong>Competition Club</strong><div id="site"></div></div>
+          <button id="lockStation" class="ghost-button">Lock</button></header>
+        <form id="stationLogin">
+          <h1></h1>
+          <label>Access code<input required type="password" autocomplete="off" id="stationCode"></label>
+          <button class="primary-button">Unlock</button>
+        </form>
+        <section id="checkin" hidden>
+          <div id="devices">
+            <button class="primary-button" id="useCamera">Camera</button>
+            <button class="ghost-button" id="useReader">USB / Bluetooth</button>
+          </div>
+          <div id="waiting">
+            <h1>Scan your ID card</h1>
+            <video playsinline muted autoplay hidden></video>
+          </div>
+          <div id="confirmation" hidden aria-live="polite">
+            <img alt="Student" hidden>
+            <h1></h1><strong></strong><p></p>
+          </div>
+        </section>
+        <section id="alerts" hidden><h1>Pending fee alerts</h1><div id="arrivals"></div></section>
+        <p role="status" id="stationStatus"></p>
+      </main>
+    </template>
+    <script src="app.js?v=station1"></script>
   </body>
 </html>

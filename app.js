@@ -13,7 +13,14 @@ document.querySelectorAll("[data-switch-center]").forEach((button) => {
   button.addEventListener("click", () => window.location.reload());
 });
 
-function startCenter(center) {
+const stationParams = new URLSearchParams(location.search);
+const stationMode = stationParams.get("station");
+const stationCenter = stationParams.get("center");
+if (["kiosk","reception"].includes(stationMode) && ["alambagh","kapoorthala"].includes(stationCenter)) {
+  startCenter(stationCenter,stationMode);
+}
+
+function startCenter(center,station) {
 // Preserve all legacy keys and row IDs for Alambagh.
 const isKapoorthala = center === "kapoorthala";
 const branchPrefix = "kapoorthala:";
@@ -68,6 +75,16 @@ function upsertCenterRows(table, rows) {
   return supabaseClient.from(table).upsert(scoped, { onConflict: "id" });
 }
 
+if (station) {
+  runStation(station);
+  return;
+}
+document.querySelectorAll("[data-station]").forEach(button => {
+  button.onclick = () => {
+    localStorage.removeItem(currentUserStorageKey);
+    location.replace(location.pathname + "?station=" + button.dataset.station + "&center=" + center);
+  };
+});
 let leads = loadLeads();
 let schedules = loadSchedules();
 let schedulerMasters = loadSchedulerMasters();
@@ -90,7 +107,9 @@ monDate.onchange = loadRegister;
 monBatch.onchange = renderMonitor;
 document.querySelector("#monPdf").onclick = () => weeklyPdf(false);
 document.querySelector("#monShare").onclick = () => weeklyPdf(true);
-document.querySelector("#monScan").onclick = scanCards;
+const lookupButton = document.querySelector("#monLookup");
+document.querySelector("#monScan").onclick = () => scanCards("attendance");
+lookupButton.onclick = () => scanCards("details");
 const openMaterialFolders = new Set();
 let photoCropResolve = null;
 let photoCropReject = null;
@@ -5975,13 +5994,7 @@ function studentDetailsPdf(students) {
     const monthly = isMonthlyFeeStudent(l);
     const term = l.validityType || l.validityLabel ? getValidityDisplay(l) : monthly ? "Monthly" : "Not recorded";
     const total = getMoney(monthly ? l.monthlyFee || l.totalFee || l.fees : l.totalFee || l.fees);
-    const payments = (l.feePayments || []).map(p => ({
-      type:"Payment",date:p.paymentDate,amount:getMoney(p.amount),mode:p.paymentMode,txn:p.transactionId
-    })).filter(p => p.amount > 0);
-    // Course feeDeposit includes later payments. Scheduled instalments are not receipts.
-    const first = getAdmissionPaymentAmount(l);
-    if (first) payments.unshift({type:"Admission",date:l.enrolledDate,amount:first,mode:l.paymentMode,txn:l.transactionId});
-    payments.sort((a,b) => (a.date || "9999").localeCompare(b.date || "9999"));
+    const payments = studentPayments(l);
     const paid = payments.reduce((sum,p) => sum + p.amount,0);
     const identity = row([l.studentName,"Roll no. " + (l.studentId || "-"),l.studentStatus || "Active"],[98,50,34],"student");
     const thirds = [61,61,60];
@@ -6046,6 +6059,7 @@ function activeStudent(l) {
 }
 
 function renderMonitor() {
+  lookupButton.hidden = currentUser?.role !== "admin";
   const people = roster();
   const batches = schedulerMasters.batches;
   const previous = monBatch.value;
@@ -6212,38 +6226,395 @@ function cardCode(l) {
   return qr.createSvgTag(3,12);
 }
 
-async function scanCards() {
-  if (!attendanceReady || monDate.value !== todayPlus(0)) return alert("Select today's attendance date and wait for sync.");
-  const video = scanner.querySelector("video");
-  const status = scanner.querySelector("p");
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d",{willReadFrequently:true});
-  scanner.showModal();
-  status.textContent = "Starting camera...";
-  scanner.onclose = () => video.srcObject?.getTracks().forEach(t => t.stop());
-  try {
-    if (!window.jsQR) throw Error("QR library missing");
-    video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});
-    if (!scanner.open) return scanner.onclose();
-    await video.play();
-    status.textContent = "Ready to scan";
-    while (scanner.open && monDate.value === todayPlus(0)) {
-      canvas.width = 560;
-      canvas.height = Math.round(560 * video.videoHeight / video.videoWidth);
-      ctx.drawImage(video,0,0,canvas.width,canvas.height);
-      const qr = window.jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
-      if (qr) {
-        const l = roster().find(l => qr.data === "CC:" + center + ":" + l.id);
-        status.textContent = !l || !selectedBatch(l) || !activeStudent(l) ? "Not active in this batch" :
-          attendance[l.id]?.mark === "Present" ? l.studentName + " | Already marked" : await markStudent(l,"Present",true);
-      }
-      await new Promise(resolve => setTimeout(resolve,qr ? 1100 : 220));
-    }
-    scanner.close();
-  } catch {
-    scanner.onclose();
-    status.textContent = "Check camera permission and QR library, or mark manually.";
+function studentPayments(l) {
+  const payments = (l.feePayments || []).map(p => ({
+    type:"Payment",date:p.paymentDate,amount:getMoney(p.amount),mode:p.paymentMode,txn:p.transactionId
+  })).filter(p => p.amount > 0);
+  // Course deposits already include later instalments.
+  const first = getAdmissionPaymentAmount(l);
+  if (first) payments.unshift({type:"Admission",date:l.enrolledDate,amount:first,mode:l.paymentMode,txn:l.transactionId});
+  return payments.sort((a,b) => (a.date || "9999").localeCompare(b.date || "9999"));
+}
+
+function scanDetails(l) {
+  const payments = studentPayments(l);
+  const paid = payments.reduce((sum,p) => sum + p.amount,0);
+  const monthly = isMonthlyFeeStudent(l);
+  const fee = getMoney(monthly ? l.monthlyFee || l.totalFee || l.fees : l.totalFee || l.fees);
+  const amount = n => "Rs " + formatMoney(n);
+  const date = v => v ? escapeHtml(formatDate(v)) : "Date not recorded";
+  const term = l.validityType || l.validityLabel ? getValidityDisplay(l) : monthly ? "Monthly" : "Not recorded";
+  const due = getFeeDueDate(l);
+  const dues = feeRows(l);
+  const info = [
+    ["Roll no.",l.studentId],["Status",l.studentStatus || "Active"],
+    ["Course",l.course],["Batch",batchOf(l)?.batchName || l.admissionBatchName || "Unassigned"],
+    ["Student phone",l.phone],["Parent",l.parentName],["Parent phone",l.parentPhone],
+    ["Admission",date(l.enrolledDate)],["Validity",term],["Valid until",l.validityDate || l.idCardValidity ? date(l.validityDate || l.idCardValidity) : "-"],
+    [monthly ? "Monthly fee" : "Course fee",amount(fee)],["Discount",amount(l.discount)],
+    ["Net fee",amount(Math.max(0,fee-getMoney(l.discount)))],["Paid to date",amount(paid)],
+    ["Pending",amount(getPendingFee(l))],["Next / oldest due",due ? date(due) : dues.length ? "Not recorded" : "-"]
+  ];
+  const row = (label,detail,value) => `<div class="book-payment-row"><div><strong>${label}</strong>
+    <span>${detail}</span></div><b>${amount(value)}</b></div>`;
+  return `<section class="book-detail-hero">
+    ${/^data:image\/(jpeg|png|webp);base64,/.test(l.studentPhoto) ? '<img class="book-detail-photo" alt="Student" src="'+escapeHtml(l.studentPhoto)+'">' : ""}
+    <h3>${escapeHtml(l.studentName)}</h3></section>
+    <div class="book-detail-grid">${info.map(([k,v])=>bookDetailField(k,v)).join("")}</div>
+    ${dues.length ? "<h3>Pending fees</h3>" + dues.map(d=>row(date(d.date),d.date && d.date < todayPlus(0) ? "Overdue" : "Pending",d.amount)).join("") : ""}
+    <h3>Payment history</h3>${payments.map(p=>row(date(p.date),escapeHtml([p.type,p.mode,p.txn].filter(Boolean).join(" | ")),p.amount)).join("") || "No payments recorded"}`;
+}
+
+// Station links skip CRM initialization, cached logins, and full roster downloads.
+function runStation(mode) {
+  document.body.replaceChildren(document.querySelector("#stationTemplate").content.cloneNode(true));
+  document.body.className = "station-mode";
+  const el = id => document.getElementById(id);
+  const reception = mode === "reception";
+  const title = reception ? "Reception Alerts" : "Attendance Kiosk";
+  const branch = isKapoorthala ? "Kapoorthala" : "Alambagh";
+  document.title = title + " | " + branch;
+  el("site").textContent = branch + " Center, Lucknow";
+  el("stationLogin").querySelector("h1").textContent = title;
+  const status = el("stationStatus");
+  const video = el("checkin").querySelector("video");
+  const result = el("confirmation");
+  const photo = result.querySelector("img");
+  let code = "", audio, device, stream, polling, wakeLock;
+  let known = new Set();
+  let queue = Promise.resolve();
+  let generation = 0;
+
+  async function request(student = null) {
+    const {data,error} = await supabaseClient.rpc("cc_station",{
+      p_center:center,p_station:mode,p_code:code,p_student:student
+    }).abortSignal(AbortSignal.timeout(12000));
+    if (error) throw error;
+    return data;
   }
+  function tone(high) {
+    if (!audio || audio.state !== "running") return;
+    const oscillator = audio.createOscillator(), gain = audio.createGain();
+    oscillator.frequency.value = high ? 880 : 550;
+    gain.gain.setValueAtTime(0.12,audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+0.28);
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime+0.3);
+  }
+  function showAlerts(entries) {
+    const list = el("arrivals");
+    list.replaceChildren();
+    const pending = new Set();
+    for (const {lead,time} of entries) {
+      const balance = getPendingFee(lead);
+      if (!balance) continue;
+      pending.add(lead.id);
+      const due = getFeeDueDate(lead);
+      const article = document.createElement("article");
+      const name = document.createElement("strong");
+      name.textContent = [time,lead.studentName,lead.studentId,lead.admissionBatchName].filter(Boolean).join(" | ");
+      article.append(name,"Pending: Rs " + formatMoney(balance) + " | " +
+        (due ? (due < todayPlus(0) ? "Overdue: " : "Due: ") + formatDate(due) : "Date not recorded"));
+      list.append(article);
+    }
+    if (!pending.size) list.textContent = "No pending fees among today's check-ins.";
+    if ([...pending].some(id=>!known.has(id))) tone(false);
+    known = pending;
+    status.textContent = "Updated " + new Date().toLocaleTimeString("en-IN");
+  }
+  async function poll() {
+    try {
+      const entries = await request();
+      if (code) showAlerts(entries);
+    } catch {
+      status.textContent = "Refresh failed. Alerts may be outdated. Retrying...";
+    }
+    if (code) polling = setTimeout(poll,5000);
+  }
+  function clearResult() {
+    result.hidden = true;
+    photo.hidden = true;
+    photo.removeAttribute("src");
+    result.querySelectorAll("h1,strong,p").forEach(node => node.textContent = "");
+    el("waiting").hidden = false;
+  }
+  const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+  async function checkIn(raw,token) {
+    if (token !== generation) return;
+    const tag = "CC:" + center + ":";
+    const id = raw.slice(tag.length);
+    status.textContent = "Checking...";
+    let data;
+    try {
+      data = raw.startsWith(tag) && /^[\w-]{1,100}$/.test(id) ? await request(id) : {invalid:true};
+    } catch {
+      data = {failed:true};
+    }
+    if (token !== generation) return;
+    status.textContent = "";
+    el("waiting").hidden = true;
+    result.hidden = false;
+    const success = Boolean(data?.time);
+    result.querySelector("h1").textContent = success ? "Attendance successful" :
+      data?.duplicate ? "Already marked" : data?.invalid ? "Check ID card or center" : "Not confirmed. Scan again.";
+    if (success) {
+      result.querySelector("strong").textContent = data.name;
+      result.querySelector("p").textContent = [data.batch,data.time].filter(Boolean).join(" | ");
+      if (/^data:image\/(jpeg|png|webp);base64,/.test(data.photo)) {
+        photo.src = data.photo;
+        photo.hidden = false;
+      }
+      tone(true);
+    }
+    await delay(1000);
+    clearResult();
+    if (token === generation) status.textContent = "Ready to scan";
+  }
+  // HID scanners send the QR value followed by Enter. Keep rapid scans in order.
+  let buffer = "", lastKey = 0;
+  document.addEventListener("keydown", event => {
+    if (device !== "reader" || event.ctrlKey || event.metaKey || event.altKey) return;
+    const now = performance.now();
+    if (now-lastKey > 500) buffer = "";
+    lastKey = now;
+    if (event.key.length === 1) {
+      event.preventDefault();
+      buffer = (buffer + event.key).slice(-160);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const raw = buffer.trim(), token = generation;
+      buffer = "";
+      if (raw) queue = queue.then(()=>checkIn(raw,token)).catch(()=>clearResult());
+    }
+  });
+  function stopCamera() {
+    stream?.getTracks().forEach(t=>t.stop());
+    video.srcObject = null;
+    video.hidden = true;
+  }
+  async function choose(kind) {
+    const token = ++generation;
+    stopCamera();
+    device = kind;
+    buffer = "";
+    el("devices").hidden = true;
+    status.textContent = "Ready to scan";
+    if (device === "reader") return;
+    try {
+      const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});
+      if (token !== generation) return camera.getTracks().forEach(t=>t.stop());
+      stream = camera;
+      video.hidden = false;
+      video.srcObject = camera;
+      await video.play();
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d",{willReadFrequently:true});
+      let previous = "";
+      while (token === generation) {
+        canvas.width = 560;
+        canvas.height = Math.round(560*video.videoHeight/video.videoWidth);
+        ctx.drawImage(video,0,0,canvas.width,canvas.height);
+        const qr = window.jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+        const raw = qr?.data || "";
+        if (raw && raw !== previous) await checkIn(raw,token);
+        previous = raw;
+        await delay(140);
+      }
+    } catch {
+      if (token !== generation) return;
+      stopCamera();
+      el("devices").hidden = false;
+      status.textContent = "Camera unavailable. Check permissions or use USB / Bluetooth.";
+    }
+  }
+  async function stayAwake() {
+    if (!code || document.hidden || !navigator.wakeLock) return;
+    try { wakeLock = await navigator.wakeLock.request("screen"); } catch { /* Optional on desktop. */ }
+  }
+  document.addEventListener("visibilitychange",stayAwake);
+  el("useCamera").onclick = () => choose("camera");
+  el("useReader").onclick = () => choose("reader");
+  function lock() {
+    generation++;
+    code = "";
+    device = "";
+    clearTimeout(polling);
+    stopCamera();
+    wakeLock?.release();
+    el("arrivals").replaceChildren();
+    clearResult();
+    el("alerts").hidden = el("checkin").hidden = true;
+    el("stationLogin").hidden = false;
+    status.textContent = "";
+  }
+  el("lockStation").onclick = () => location.reload();
+  window.addEventListener("pagehide",lock);
+  el("stationLogin").onsubmit = async event => {
+    event.preventDefault();
+    const button = event.target.querySelector("button");
+    button.disabled = true;
+    code = el("stationCode").value.trim();
+    el("stationCode").value = "";
+    status.textContent = "Connecting...";
+    try {
+      if (window.AudioContext) {
+        audio ||= new AudioContext();
+        audio.resume().catch(()=>{});
+      }
+      const data = await request();
+      if (!code) return;
+      status.textContent = "";
+      el("stationLogin").hidden = true;
+      stayAwake();
+      if (reception) {
+        el("alerts").hidden = false;
+        showAlerts(data);
+        polling = setTimeout(poll,5000);
+      } else {
+        el("checkin").hidden = false;
+        el("devices").hidden = false;
+      }
+    } catch (error) {
+      lock();
+      status.textContent = ["42501","22P02"].includes(error.code) ? "Check center and access code." :
+        "Connection failed. Check Supabase and attendance-kiosk.sql.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
+function scanCards(mode) {
+  const details = mode === "details";
+  if (activeDesk !== "monitor" || !canAccessDesk(currentUser,"monitor")) return;
+  if (details && currentUser?.role !== "admin") return;
+  if (!details && (!attendanceReady || monDate.value !== todayPlus(0))) return alert("Select today's attendance date and wait for sync.");
+  const video = scanner.querySelector("video");
+  const status = scanner.querySelector("[role=status]");
+  const output = scanner.querySelector("#scanResult");
+  const reader = scanner.querySelector("#readerForm");
+  const input = scanner.querySelector("#readerCode");
+  const next = scanner.querySelector("#scanNext");
+  const cameraBtn = scanner.querySelector("#scanCamera");
+  const readerBtn = scanner.querySelector("#scanReader");
+  const inputs = scanner.querySelector("#scanInputs");
+  scanner.querySelector("#scanTitle").textContent = details ? "Student details" : "Attendance | " + monBatch.selectedOptions[0].text;
+  let generation = 0;
+  let hardware = false;
+  function stop() {
+    generation++;
+    video.srcObject?.getTracks().forEach(t => t.stop());
+    video.srcObject = null;
+    video.hidden = reader.hidden = true;
+    input.value = "";
+  }
+  scanner.onclose = () => {
+    stop();
+    output.replaceChildren();
+    status.textContent = "";
+  };
+  const live = token => token === generation && scanner.open && activeDesk === "monitor";
+  async function handle(code,token) {
+    if (!live(token)) return;
+    const tag = "CC:" + center + ":";
+    if (!code.startsWith(tag) || !/^[\w-]{1,100}$/.test(code.slice(tag.length))) {
+      status.textContent = "Invalid QR or different center";
+      return;
+    }
+    const id = code.slice(tag.length);
+    let l = leads.find(person => person.id === id);
+    if (details) {
+      if (currentUser?.role !== "admin") return;
+      if (supabaseClient) {
+        status.textContent = "Checking latest payments...";
+        const {data,error} = await selectCenterRows(supabaseTable,"data").eq("id",prefix+id).maybeSingle();
+        if (!live(token) || currentUser?.role !== "admin") return;
+        if (error) { status.textContent = "Could not refresh fees. Scan again."; return; }
+        l = data?.data;
+      }
+      if (!l || l.id !== id || l.deleted || l.status !== "enrolled") {
+        status.textContent = "Student not found at this center";
+        return;
+      }
+      stop();
+      inputs.hidden = true;
+      next.hidden = false;
+      status.textContent = supabaseClient ? "Student record" : "Local copy only";
+      output.innerHTML = scanDetails(l);
+      scanner.scrollTop = 0;
+      return;
+    }
+    if (monDate.value !== todayPlus(0)) return scanner.close();
+    const message = !l || l.deleted || l.status !== "enrolled" || !selectedBatch(l) || !activeStudent(l)
+      ? "Not active in this batch" : attendance[id]?.mark === "Present"
+      ? l.studentName + " | Already marked" : await markStudent(l,"Present",true);
+    if (live(token)) status.textContent = message;
+  }
+  let queue = Promise.resolve();
+  reader.onsubmit = e => {
+    e.preventDefault();
+    const code = input.value.trim();
+    input.value = "";
+    input.focus();
+    const token = generation;
+    if (code) queue = queue.then(()=>handle(code,token)).catch(()=>{
+      if (live(token)) status.textContent = "Scan failed. Try again.";
+    });
+  };
+  async function start(useReader) {
+    stop();
+    const token = generation;
+    hardware = useReader;
+    output.replaceChildren();
+    next.hidden = true;
+    inputs.hidden = false;
+    cameraBtn.setAttribute("aria-pressed",String(!hardware));
+    readerBtn.setAttribute("aria-pressed",String(hardware));
+    scanner.scrollTop = 0;
+    if (hardware) {
+      reader.hidden = false;
+      status.textContent = "Ready for scanner";
+      input.focus();
+      return;
+    }
+    video.hidden = false;
+    status.textContent = "Starting camera...";
+    try {
+      if (!window.jsQR) throw Error("QR library missing");
+      const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});
+      if (!live(token)) return stream.getTracks().forEach(t => t.stop());
+      video.srcObject = stream;
+      await video.play();
+      if (!live(token)) return;
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d",{willReadFrequently:true});
+      status.textContent = "Ready to scan";
+      while (live(token)) {
+        canvas.width = 560;
+        canvas.height = Math.round(560 * video.videoHeight / video.videoWidth);
+        ctx.drawImage(video,0,0,canvas.width,canvas.height);
+        const qr = window.jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+        if (qr) await handle(qr.data,token);
+        await new Promise(resolve => setTimeout(resolve,qr ? 1100 : 220));
+      }
+    } catch {
+      if (!live(token)) return;
+      stop();
+      status.textContent = "Check camera permission or select USB / Bluetooth.";
+    }
+  }
+  cameraBtn.onclick = () => start(false);
+  readerBtn.onclick = () => start(true);
+  next.onclick = () => start(hardware);
+  scanner.showModal();
+  if (details) return start(false);
+  stop();
+  next.hidden = true;
+  inputs.hidden = false;
+  cameraBtn.setAttribute("aria-pressed","false");
+  readerBtn.setAttribute("aria-pressed","false");
+  status.textContent = "Select attendance scanner";
 }
 
 
@@ -6277,7 +6648,7 @@ function monthlyState(lead) {
   const start = admissionDay(lead) || due || todayPlus(0);
   const rate = Math.max(0, getMoney(lead.monthlyFee || lead.totalFee || lead.fees) - getMoney(lead.discount));
   const deposit = getMoney(lead.monthlyFeeDeposit === "" ? lead.feeDeposit : lead.monthlyFeeDeposit ?? lead.feeDeposit);
-  const partialAdmission = deposit < rate && deposit > 0 && !(lead.feePayments || []).length &&
+  const partialAdmission = deposit < rate && deposit > 0 && !(lead.paymentCount ?? lead.feePayments?.length) &&
     deposit === getAdmissionPaymentAmount(lead) && (!due || due <= addMonths(start, 1));
   const cursor = lead.monthlyCursor ?? (partialAdmission ? 0 : due ? Math.max(1, monthDistance(start, due)) : deposit < rate ? 0 : 1);
   const credit = lead.monthlyCredit ?? (deposit >= rate ? 0 : deposit);
