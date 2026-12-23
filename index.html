@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
-    <link rel="stylesheet" href="styles.css?v=station1" />
+    <link rel="stylesheet" href="styles.css?v=station3" />
   </head>
   <body class="landing-mode choosing-center">
     <main class="app-shell">
@@ -1541,7 +1541,10 @@
     <template id="stationTemplate">
       <main id="station">
         <header><img src="assets/logo.jpeg" alt="Competition Club"><div><strong>Competition Club</strong><div id="site"></div></div>
+          <div id="stationClock"><strong></strong><div></div></div>
+          <button id="stationFull" class="ghost-button" hidden>Full screen</button>
           <button id="lockStation" class="ghost-button">Lock</button></header>
+        <div id="stationNetwork" role="alert" hidden></div>
         <form id="stationLogin">
           <h1></h1>
           <label>Access code<input required type="password" autocomplete="off" id="stationCode"></label>
@@ -1549,7 +1552,8 @@
         </form>
         <section id="checkin" hidden>
           <div id="devices">
-            <button class="primary-button" id="useCamera">Camera</button>
+            <button class="primary-button" id="useCamera">Front camera</button>
+            <button class="ghost-button" id="useRear">Rear camera</button>
             <button class="ghost-button" id="useReader">USB / Bluetooth</button>
           </div>
           <div id="waiting">
@@ -1565,6 +1569,6 @@
         <p role="status" id="stationStatus"></p>
       </main>
     </template>
-    <script src="app.js?v=station2"></script>
+    <script src="app.js?v=station3"></script>
   </body>
 </html>

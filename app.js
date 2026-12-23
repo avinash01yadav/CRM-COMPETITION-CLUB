@@ -6281,6 +6281,28 @@ function runStation(mode) {
   const result = el("confirmation");
   const photo = result.querySelector("img");
   let code = "", audio, device, stream, polling, wakeLock;
+  let connected = false, session = 0, probe = 0, restart, awakePending = false;
+  const network = el("stationNetwork");
+  const fullscreen = el("stationFull");
+  const timeFormat = new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true});
+  const dateFormat = new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",weekday:"short",day:"numeric",month:"short",year:"numeric"});
+  function clock() {
+    const now = new Date();
+    el("stationClock").querySelector("strong").textContent = timeFormat.format(now);
+    el("stationClock").querySelector("div").textContent = dateFormat.format(now);
+  }
+  clock();
+  setInterval(clock,1000);
+  fullscreen.hidden = !document.fullscreenEnabled;
+  fullscreen.onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.body.requestFullscreen();
+    } catch { status.textContent = "Full screen unavailable on this device."; }
+  };
+  document.addEventListener("fullscreenchange",()=>{
+    fullscreen.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+  });
   let known = new Set();
   let queue = Promise.resolve();
   let generation = 0;
@@ -6326,32 +6348,67 @@ function runStation(mode) {
     known = pending;
     status.textContent = "Updated " + new Date().toLocaleTimeString("en-IN");
   }
+  function schedulePoll(ms) {
+    clearTimeout(polling);
+    if (code && el("stationLogin").hidden) polling = setTimeout(poll,ms);
+  }
+  function disconnected() {
+    if (!code || !el("stationLogin").hidden) return;
+    probe++;
+    connected = false;
+    buffer = "";
+    network.hidden = false;
+    network.textContent = reception ? "Offline. Alerts may be outdated. Reconnecting..." :
+      "Connection lost. Scanning paused. Please scan again when online.";
+    status.textContent = "";
+    el("waiting").hidden = true;
+    schedulePoll(3000);
+  }
   async function poll() {
+    if (!code || !el("stationLogin").hidden) return;
+    if (!navigator.onLine) return disconnected();
+    const token = ++probe;
     try {
       const entries = await request();
-      if (code) showAlerts(entries);
-    } catch {
-      status.textContent = "Refresh failed. Alerts may be outdated. Retrying...";
+      if (token !== probe || !code) return;
+      const recovering = !connected;
+      connected = true;
+      network.hidden = true;
+      if (reception) showAlerts(entries);
+      else if (recovering) {
+        el("waiting").hidden = !result.hidden;
+        status.textContent = device ? "Back online. Ready to scan" : "Back online";
+        if (device && device !== "reader" && !stream?.active) choose(device);
+      }
+    } catch (error) {
+      if (token !== probe) return;
+      if (error.code === "42501") return lock();
+      return disconnected();
     }
-    if (code) polling = setTimeout(poll,5000);
+    schedulePoll(reception ? 5000 : 15000);
   }
+  window.addEventListener("offline",disconnected);
+  window.addEventListener("online",poll);
   function clearResult() {
     result.hidden = true;
     photo.hidden = true;
     photo.removeAttribute("src");
     result.querySelectorAll("h1,strong,p").forEach(node => node.textContent = "");
-    el("waiting").hidden = false;
+    el("waiting").hidden = !connected;
   }
   const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
   async function checkIn(raw,token) {
-    if (token !== generation) return;
+    if (token !== generation || !connected) return;
     const tag = "CC:" + center + ":";
     const id = raw.slice(tag.length);
     status.textContent = "Checking...";
     let data;
     try {
       data = raw.startsWith(tag) && /^[\w-]{1,100}$/.test(id) ? await request(id) : {invalid:true};
-    } catch {
+    } catch (error) {
+      if (token !== generation) return;
+      if (error.code === "42501") return lock();
+      disconnected();
       data = {failed:true};
     }
     if (token !== generation) return;
@@ -6371,13 +6428,18 @@ function runStation(mode) {
       tone(true);
     }
     await delay(success ? 3000 : 1000);
+    if (token !== generation) return;
     clearResult();
-    if (token === generation) status.textContent = "Ready to scan";
+    if (connected) status.textContent = "Ready to scan";
   }
   // HID scanners send the QR value followed by Enter. Keep rapid scans in order.
   let buffer = "", lastKey = 0;
   document.addEventListener("keydown", event => {
     if (device !== "reader" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!connected) {
+      if (event.key === "Enter" || event.key.length === 1) event.preventDefault();
+      return;
+    }
     const now = performance.now();
     if (now-lastKey > 500) buffer = "";
     lastKey = now;
@@ -6392,54 +6454,102 @@ function runStation(mode) {
     }
   });
   function stopCamera() {
+    clearTimeout(restart);
     stream?.getTracks().forEach(t=>t.stop());
+    stream = null;
     video.srcObject = null;
     video.hidden = true;
   }
   async function choose(kind) {
     const token = ++generation;
     stopCamera();
+    clearResult();
     device = kind;
     buffer = "";
     el("devices").hidden = true;
-    status.textContent = "Ready to scan";
+    status.textContent = connected ? "Ready to scan" : "";
     if (device === "reader") return;
+    if (!connected || document.hidden) return;
+    function retry() {
+      if (token !== generation) return;
+      generation++;
+      stopCamera();
+      clearResult();
+      status.textContent = "Restarting camera...";
+      restart = setTimeout(()=>choose(kind),2500);
+    }
     try {
-      const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});
+      const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:kind}}});
       if (token !== generation) return camera.getTracks().forEach(t=>t.stop());
       stream = camera;
+      const track = camera.getVideoTracks()[0];
+      track.addEventListener("ended",retry,{once:true});
+      video.classList.toggle("front",(track.getSettings().facingMode || kind) === "user");
       video.hidden = false;
       video.srcObject = camera;
       await video.play();
       const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d",{willReadFrequently:true});
-      let previous = "";
+      let previous = "", lastFrame = video.currentTime, lastProgress = performance.now();
       while (token === generation) {
-        canvas.width = 560;
-        canvas.height = Math.round(560*video.videoHeight/video.videoWidth);
+        if (!connected || document.hidden) {
+          previous = "";
+          lastProgress = performance.now();
+          await delay(300);
+          continue;
+        }
+        if (video.currentTime !== lastFrame) {
+          lastFrame = video.currentTime;
+          lastProgress = performance.now();
+        }
+        if (!camera.active || performance.now()-lastProgress > 7000) return retry();
+        if (video.readyState < 2 || !video.videoWidth) { await delay(250); continue; }
+        const height = Math.round(560*video.videoHeight/video.videoWidth);
+        if (canvas.width !== 560 || canvas.height !== height) {
+          canvas.width = 560;
+          canvas.height = height;
+        }
         ctx.drawImage(video,0,0,canvas.width,canvas.height);
         const qr = window.jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
         const raw = qr?.data || "";
         if (raw && raw !== previous) await checkIn(raw,token);
-        previous = raw;
+        previous = connected ? raw : "";
         await delay(140);
       }
-    } catch {
+    } catch (error) {
       if (token !== generation) return;
+      if (["NotReadableError","AbortError"].includes(error.name)) return retry();
       stopCamera();
+      device = "";
       el("devices").hidden = false;
       status.textContent = "Camera unavailable. Check permissions or use USB / Bluetooth.";
     }
   }
   async function stayAwake() {
-    if (!code || document.hidden || !navigator.wakeLock) return;
-    try { wakeLock = await navigator.wakeLock.request("screen"); } catch { /* Optional on desktop. */ }
+    if (!code || document.hidden || !navigator.wakeLock || awakePending || (wakeLock && !wakeLock.released)) return;
+    awakePending = true;
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+      if (!code) await wakeLock.release();
+    } catch { /* Not available in battery saver on some tablets. */ }
+    finally { awakePending = false; }
   }
-  document.addEventListener("visibilitychange",stayAwake);
-  el("useCamera").onclick = () => choose("camera");
+  document.addEventListener("visibilitychange",()=>{
+    if (document.hidden || !code || !el("stationLogin").hidden) return;
+    stayAwake();
+    poll();
+    if (connected && device && device !== "reader" && (!stream?.active || video.paused)) choose(device);
+  });
+  setInterval(stayAwake,30000);
+  el("useCamera").onclick = () => choose("user");
+  el("useRear").onclick = () => choose("environment");
   el("useReader").onclick = () => choose("reader");
   function lock() {
     generation++;
+    session++;
+    probe++;
+    connected = false;
+    network.hidden = true;
     code = "";
     device = "";
     clearTimeout(polling);
@@ -6451,11 +6561,12 @@ function runStation(mode) {
     el("stationLogin").hidden = false;
     status.textContent = "";
   }
-  el("lockStation").onclick = () => location.reload();
+  el("lockStation").onclick = lock;
   window.addEventListener("pagehide",lock);
   el("stationLogin").onsubmit = async event => {
     event.preventDefault();
     const button = event.target.querySelector("button");
+    const attempt = ++session;
     button.disabled = true;
     code = el("stationCode").value.trim();
     el("stationCode").value = "";
@@ -6466,17 +6577,20 @@ function runStation(mode) {
         audio.resume().catch(()=>{});
       }
       const data = await request();
-      if (!code) return;
+      if (!code || attempt !== session) return;
+      connected = true;
+      el("waiting").hidden = false;
       status.textContent = "";
       el("stationLogin").hidden = true;
       stayAwake();
       if (reception) {
         el("alerts").hidden = false;
         showAlerts(data);
-        polling = setTimeout(poll,5000);
+        schedulePoll(5000);
       } else {
         el("checkin").hidden = false;
         el("devices").hidden = false;
+        schedulePoll(15000);
       }
     } catch (error) {
       lock();

@@ -231,7 +231,19 @@ body:not(.choosing-center) .center-grid {
 #station header { display:flex; align-items:center; gap:14px; padding:20px 0; border-bottom:1px solid var(--line); }
 #station header img { width:60px; border-radius:50%; }
 #station header strong { font-size:20px; }
-#lockStation { margin-left:auto; }
+#stationClock { margin-left:auto; text-align:right; font-variant-numeric:tabular-nums; }
+#stationClock strong { color:#17645d; }
+#stationNetwork { margin:16px auto; padding:12px; background:#fff0db; color:#8c320e; text-align:center; font-weight:700; }
+#station header { flex-wrap:wrap; border-bottom:3px solid #393782; }
+#devices { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+#station video.front { transform:scaleX(-1); }
+body.station-mode:fullscreen { background:white; overflow:auto; }
+@media(max-width:680px) {
+  #station header { gap:8px; padding:10px 0; }
+  #stationClock { width:100%; order:1; display:flex; align-items:center; justify-content:space-between; font-size:14px; }
+  #stationFull { margin-left:auto; }
+  #station header button { padding:7px 10px; min-height:36px; }
+}
 #stationLogin { display:grid; gap:18px; max-width:390px; margin:12vh auto 0; }
 #station h1 { font-size:30px; line-height:1.2; margin:18px 0; overflow-wrap:anywhere; }
 #stationStatus, #checkin { text-align:center; font-size:18px; }
