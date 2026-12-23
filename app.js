@@ -5926,21 +5926,50 @@ function studentDetailsPdf(students) {
   const money = amount => "Rs " + formatMoney(amount);
   const date = value => value ? formatSlashDate(value) : "Not recorded";
   const branch = document.querySelector("[data-center-label]").textContent;
+  const top = 23, bottom = 282, lineHeight = 3.8;
   let y = 0;
-  function row(values, widths, heading = false) {
-    pdf.setFont("helvetica", heading ? "bold" : "normal");
-    pdf.setFontSize(heading ? 9 : 10);
-    const lines = values.map((v,i) => pdf.splitTextToSize(String(v || "-"), widths[i]-6));
-    const height = 5 + 4.5 * Math.max(...lines.map(a => a.length));
-    pdf.setFillColor(...(heading ? [225,239,239] : [248,249,252]));
-    pdf.rect(14,y,182,height,"F");
-    pdf.setTextColor(25,53,70);
+  function page() {
+    if (y) pdf.addPage();
+    pdf.setTextColor(26,61,79);
+    pdf.setFont("helvetica","bold");
+    pdf.setFontSize(13);
+    pdf.text("Competition Club",14,12);
+    pdf.setFontSize(10);
+    pdf.text("Student details & payment history",196,12,{align:"right"});
+    pdf.setFont("helvetica","normal");
+    pdf.setFontSize(9);
+    pdf.text(branch,14,18);
+    pdf.text(date(todayPlus(0)),196,18,{align:"right"});
+    pdf.text("Confidential   |   Office copy",14,289);
+    pdf.text("Page " + pdf.getNumberOfPages(),196,289,{align:"right"});
+    y = top;
+  }
+  // Measure the exact wrapped text once, then reuse those lines when printing.
+  function row(values, widths, style = "plain") {
+    const font = style === "plain" ? "normal" : "bold";
+    const size = style === "student" ? 10 : style === "heading" ? 8 : 9;
+    pdf.setFont("helvetica",font);
+    pdf.setFontSize(size);
+    const cells = values.map((v,i) => pdf.splitTextToSize(String(v || "-"),widths[i]-4));
+    const count = Math.max(1,...cells.map(cell => cell.length));
+    return {cells,widths,font,size,style,count,height:count*lineHeight+1.8};
+  }
+  function draw(r, start = 0, count = r.count) {
+    const h = count*lineHeight+1.8;
+    pdf.setFont("helvetica",r.font);
+    pdf.setFontSize(r.size);
+    if (r.style !== "plain") {
+      pdf.setFillColor(...(r.style === "student" ? [209,231,230] : [239,243,246]));
+      pdf.rect(14,y,182,h,"F");
+    }
+    pdf.setDrawColor(205,215,220);
+    pdf.line(14,y+h,196,y+h);
     let x = 14;
-    lines.forEach((part,i) => {
-      pdf.text(part,x+3,y+6);
-      x += widths[i];
+    r.cells.forEach((cell,i) => {
+      cell.slice(start,start+count).forEach((line,j) => pdf.text(line,x+2,y+4+j*lineHeight));
+      x += r.widths[i];
     });
-    y += height + 0.6;
+    y += h;
   }
   for (const l of students) {
     const monthly = isMonthlyFeeStudent(l);
@@ -5954,55 +5983,47 @@ function studentDetailsPdf(students) {
     if (first) payments.unshift({type:"Admission",date:l.enrolledDate,amount:first,mode:l.paymentMode,txn:l.transactionId});
     payments.sort((a,b) => (a.date || "9999").localeCompare(b.date || "9999"));
     const paid = payments.reduce((sum,p) => sum + p.amount,0);
-    function page() {
-      if (y) pdf.addPage();
-      pdf.setFillColor(26,61,79);
-      pdf.rect(0,0,210,24,"F");
-      pdf.setTextColor(255);
-      pdf.setFont("helvetica","bold");
-      pdf.setFontSize(15);
-      pdf.text("Competition Club",14,11);
-      pdf.setFontSize(10);
-      pdf.text(branch,14,18);
-      pdf.text("Student details & payment history",196,11,{align:"right"});
-      pdf.text(date(todayPlus(0)),196,18,{align:"right"});
-      pdf.setTextColor(78,98,110);
-      pdf.setFontSize(9);
-      pdf.text("Confidential   |   Office copy",14,288);
-      pdf.text("Page " + pdf.getNumberOfPages(),196,288,{align:"right"});
-      y = 30;
-      row([l.studentName,"Roll no. " + (l.studentId || "-"),l.studentStatus || "Active"],[98,50,34],true);
-    }
-    page();
-    const fields = [
-      ["Admission",date(l.enrolledDate),"Validity",term],
-      ["Fee plan",monthly ? "Monthly" : "Course fee","Valid until",date(l.validityDate || l.idCardValidity)],
-      ["Course",l.course,"Batch",batchOf(l)?.batchName || l.admissionBatchName || "Unassigned"],
-      ["Student phone",l.phone,"Parent phone",l.parentPhone],
-      ["Parent",l.parentName,"Emergency",l.emergencyPhone],
-      ["Counsellor",l.counsellor || l.counselor,"Source",l.source]
+    const identity = row([l.studentName,"Roll no. " + (l.studentId || "-"),l.studentStatus || "Active"],[98,50,34],"student");
+    const thirds = [61,61,60];
+    const rows = [
+      identity,
+      row(["Admission: "+date(l.enrolledDate),"Validity: "+term,"Valid until: "+date(l.validityDate || l.idCardValidity)],thirds),
+      row(["Course: "+(l.course || "-"),"Batch: "+(batchOf(l)?.batchName || l.admissionBatchName || "Unassigned"),"Fee plan: "+(monthly ? "Monthly" : "Course fee")],thirds),
+      row(["Student phone: "+(l.phone || "-"),"Parent phone: "+(l.parentPhone || "-"),"Emergency: "+(l.emergencyPhone || "-")],thirds),
+      row(["Parent: "+(l.parentName || "-"),"Counsellor: "+(l.counsellor || l.counselor || "-"),"Source: "+(l.source || "-")],thirds)
     ];
-    for (const field of fields) row(field,[34,57,32,59]);
-    if (l.address) row(["Address",l.address],[34,148]);
-    y += 5;
-    row([monthly ? "Monthly fee" : "Course fee","Discount","Net fee","Paid to date","Pending"],[38,34,36,38,36],true);
-    row([money(total),money(l.discount),money(Math.max(0,total-getMoney(l.discount))),money(paid),money(getPendingFee(l))],[38,34,36,38,36]);
+    if (l.address) rows.push(row(["Address",l.address],[22,160]));
+    const fees = [30,26,28,30,29,39];
     const due = getFeeDueDate(l);
-    if (due) row(["Next / oldest due",date(due)],[45,137]);
-    const widths = [32,34,30,50,36];
-    function paymentHeader() {
-      y += 5;
-      row(["Paid on","Type","Mode","Transaction ID","Amount"],widths,true);
-    }
-    if (y > 247) page();
-    paymentHeader();
-    if (!payments.length) row(["No payments recorded"],[182]);
-    for (const p of payments) {
-      if (y > 258) { page(); paymentHeader(); }
-      row([date(p.date),p.type,p.mode,p.txn,money(p.amount)],widths);
-    }
-    if (y > 270) { page(); }
-    row(["Total recorded payments",money(paid)],[146,36],true);
+    rows.push(row([monthly ? "Monthly fee" : "Course fee","Discount","Net fee","Paid to date","Pending","Next / oldest due"],fees,"heading"),
+      row([money(total),money(l.discount),money(Math.max(0,total-getMoney(l.discount))),money(paid),money(getPendingFee(l)),due ? date(due) : "-"],fees));
+    const widths = [30,29,25,66,32];
+    const heading = row(["Paid on","Type","Mode","Transaction ID","Amount"],widths,"heading");
+    const historyStart = rows.length;
+    rows.push(heading);
+    if (!payments.length) rows.push(row(["No payments recorded"],[182]));
+    for (const p of payments) rows.push(row([date(p.date),p.type,p.mode,p.txn,money(p.amount)],widths));
+    rows.push(row(["Total recorded payments",money(paid)],[150,32],"heading"));
+
+    const height = rows.reduce((sum,r) => sum+r.height,0);
+    if (!y || y+4+height > bottom) page();
+    else y += 4;
+    rows.forEach((r,i) => {
+      function continuePage() {
+        page();
+        if (identity.height < 60) draw(identity);
+        if (i > historyStart) draw(heading);
+      }
+      const keepNext = i === historyStart || i === rows.length-2;
+      if (y+r.height+(keepNext ? rows[i+1].height : 0) > bottom && y > top) continuePage();
+      // An unusually long address or transaction reference can span pages.
+      for (let start = 0; start < r.count;) {
+        const count = Math.min(r.count-start,Math.floor((bottom-y-1.8)/lineHeight));
+        if (count < 1) { continuePage(); continue; }
+        draw(r,start,count);
+        start += count;
+      }
+    });
   }
   pdf.save(center + "-student-details-" + todayPlus(0) + ".pdf");
 }
