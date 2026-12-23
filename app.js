@@ -6296,11 +6296,14 @@ function runStation(mode) {
     if (!audio || audio.state !== "running") return;
     const oscillator = audio.createOscillator(), gain = audio.createGain();
     oscillator.frequency.value = high ? 880 : 550;
-    gain.gain.setValueAtTime(0.12,audio.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+0.28);
+    const now = audio.currentTime;
+    const duration = high ? 0.55 : 0.28;
+    gain.gain.setValueAtTime(high ? 0.24 : 0.12, now);
+    if (high) gain.gain.setValueAtTime(0.24, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     oscillator.connect(gain).connect(audio.destination);
     oscillator.start();
-    oscillator.stop(audio.currentTime+0.3);
+    oscillator.stop(now + duration + 0.02);
   }
   function showAlerts(entries) {
     const list = el("arrivals");
@@ -6367,7 +6370,7 @@ function runStation(mode) {
       }
       tone(true);
     }
-    await delay(1000);
+    await delay(success ? 3000 : 1000);
     clearResult();
     if (token === generation) status.textContent = "Ready to scan";
   }
