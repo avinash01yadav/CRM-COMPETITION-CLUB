@@ -274,6 +274,27 @@ body.station-mode:fullscreen { background:white; overflow:auto; }
 #arrivals article:first-child { background:#fff2e8; }
 @media(max-width:520px) { #station h1 {font-size:24px} #station header img {width:44px} }
 
+#monitorViews, .track-tools, .track-counts { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; align-items:center; }
+#monitorViews { border-bottom:1px solid var(--line); }
+#monitorViews button { padding:12px; color:var(--ink); font-weight:700; background:none; border:none; border-bottom:3px solid transparent; }
+#monitorViews button[aria-pressed=true] { color:#12605c; border-color:#12605c; }
+#monitor.tracking-mode :is(#monStats,#monContent,#monPdf,#monShare,#monDetails),
+#monitor.today-only .mon-bar label:nth-child(2), #tracking[hidden] { display:none !important; }
+.track-counts button { flex:1 1 120px; padding:12px; text-align:left; background:white; color:var(--ink); border:1px solid var(--line); border-radius:6px; }
+.track-counts button[aria-pressed=true] { border-color:#185d58; box-shadow:inset 0 -3px #185d58; }
+.track-counts strong { display:block; margin-top:5px; font-size:21px; }
+#tracking .level3 { background:#fff4c3; color:#734d00; }
+#tracking .level5 { background:#ffdfc2; color:#873e00; }
+#tracking .level7 { background:#ffe0e0; color:#9b1d2c; }
+#tracking .track-level { display:inline-block; padding:5px 9px; font-weight:700; }
+#trackingDialog { width:min(760px,95%); padding:18px; max-height:90dvh; overflow:auto; }
+#trackingDialog .dialog-header { padding:0; margin-bottom:16px; }
+#trackingDialog form { display:grid; gap:15px; }
+#trackingDialog h2 { font-size:20px; overflow-wrap:anywhere; }
+#tracking a { color:#13635e; font-weight:bold; }
+.track-tools select { width:auto; max-width:100%; }
+@media(max-width:600px) { #monitorViews button { flex:1 1 42%; font-size:14px; padding:8px 2px; } }
+
 #monitor { min-width: 0; margin: 18px 0; }
 .mon-bar, #monStats { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-bottom:18px; }
 .mon-bar label { flex:1 1 175px; min-width:0; }

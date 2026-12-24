@@ -100,10 +100,28 @@ const monDate = document.querySelector("#monDate");
 const monBatch = document.querySelector("#monBatch");
 const scanner = document.querySelector("#scanner");
 let monView = "Students";
+const tracking = document.querySelector("#tracking");
+const trackDialog = document.querySelector("#trackingDialog");
+const trackBody = document.querySelector("#trackingBody");
+let trackView = "fees", trackFilter = "All", period = "Day";
+let historyRows = [], historyState = "", historyVersion = 0;
+trackDialog.querySelector("button").onclick = () => trackDialog.close();
+document.querySelector("#monitorViews").onclick = event => {
+  if (!event.target.dataset.view) return;
+  trackView = event.target.dataset.view;
+  trackFilter = "All";
+  if (trackView === "fees") loadRegister();
+  else if (trackView === "validity") renderMonitor();
+  else refreshHistory();
+};
 let attendance = {};
 let attendanceReady = false;
 monDate.value = monDate.max = todayPlus(0);
-monDate.onchange = loadRegister;
+monDate.onchange = () => {
+  if (!monDate.value || monDate.value > todayPlus(0)) monDate.value = todayPlus(0);
+  if (trackView === "attendance") refreshHistory();
+  else loadRegister();
+};
 monBatch.onchange = renderMonitor;
 document.querySelector("#monPdf").onclick = () => weeklyPdf(false);
 document.querySelector("#monShare").onclick = () => weeklyPdf(true);
@@ -585,6 +603,7 @@ async function syncSchedulesFromSupabase() {
   schedules = remoteSchedules;
   localStorage.setItem(scheduleStorageKey, JSON.stringify(schedules));
   renderSchedules();
+  if (activeDesk === "monitor" && trackView === "attendance") renderMonitor();
 }
 
 async function saveSchedulesToSupabase() {
@@ -989,7 +1008,8 @@ function switchDesk(desk) {
   if (desk === "monitor") {
     elements.searchInput.value = "";
     monDate.value = monDate.max = todayPlus(0);
-    loadRegister();
+    if (trackView === "attendance" || trackView === "absence") refreshHistory();
+    else loadRegister();
   }
   document.querySelector("#newLeadBtn").hidden = desk !== "enquiry";
   document.querySelector("#exportBtn").hidden = desk !== "enquiry" && desk !== "demo";
@@ -3361,17 +3381,18 @@ function getStudentDeskLocation(lead) {
   return "Student Record";
 }
 
-function openLeadDetail(id) {
+function openLeadDetail(id,reason = "") {
   const lead = leads.find((item) => item.id === id);
   if (!lead) return;
 
   document.querySelector("#leadDetailId").value = id;
+  elements.leadDetailDialog.dataset.reason = reason;
   document.querySelector("#leadDetailTitle").textContent = lead.studentName || "Student Details";
   document.querySelector("#leadDetailSummary").innerHTML = buildLeadDetailSummary(lead);
   updateLeadDetailWelcomeButton(lead);
   document.querySelector("#callResponseDate").value = todayPlus(0);
   document.querySelector("#callResponseTime").value = getCurrentTimeInput();
-  document.querySelector("#callNextFollowupDate").value = lead.followupDate || "";
+  document.querySelector("#callNextFollowupDate").value = (reason === "attendance" ? lead.attendanceFollowup : lead.followupDate) || "";
   document.querySelector("#callResponseText").value = "";
   renderCallHistory(lead);
   elements.leadDetailDialog.showModal();
@@ -3384,7 +3405,7 @@ function closeLeadDetail() {
 
 function updateLeadDetailWelcomeButton(lead) {
   const button = document.querySelector("#leadDetailWelcomeBtn");
-  const isPending = !lead.welcomeMessageOpenedAt;
+  const isPending = lead.status !== "enrolled" && !lead.welcomeMessageOpenedAt;
   button.hidden = !isPending;
   button.textContent = isPending ? "Send Welcome WhatsApp" : "Welcome Message Opened";
 }
@@ -3446,23 +3467,26 @@ function saveCallResponse(event) {
   if (!response) return;
 
   lead.callResponses = Array.isArray(lead.callResponses) ? lead.callResponses : [];
+  const attendanceCall = elements.leadDetailDialog.dataset.reason === "attendance";
   lead.callResponses.push({
     date: callDate,
     time: callTime,
-    response,
+    response: attendanceCall ? "Attendance: " + response : response,
     nextFollowupDate,
     savedAt: new Date().toISOString()
   });
-  if (nextFollowupDate) lead.followupDate = nextFollowupDate;
+  if (attendanceCall) lead.attendanceFollowup = nextFollowupDate;
+  else if (nextFollowupDate) lead.followupDate = nextFollowupDate;
   lead.notes = mergeNotes(lead.notes, `Call ${formatDate(callDate)} ${callTime ? formatTime(callTime) : ""}: ${response}`);
 
-  persist();
+  localStorage.setItem(storageKey, JSON.stringify(leads));
+  saveLeadsToSupabase([lead]);
   renderCallHistory(lead);
   document.querySelector("#leadDetailSummary").innerHTML = buildLeadDetailSummary(lead);
   updateLeadDetailWelcomeButton(lead);
   document.querySelector("#callResponseDate").value = todayPlus(0);
   document.querySelector("#callResponseTime").value = getCurrentTimeInput();
-  document.querySelector("#callNextFollowupDate").value = lead.followupDate || "";
+  document.querySelector("#callNextFollowupDate").value = (attendanceCall ? lead.attendanceFollowup : lead.followupDate) || "";
   document.querySelector("#callResponseText").value = "";
   render();
   if (!elements.leadDetailDialog.open) elements.leadDetailDialog.showModal();
@@ -6058,7 +6082,296 @@ function activeStudent(l) {
   return !l.studentStatus || l.studentStatus === "Active";
 }
 
+function courseExpiry(l) {
+  if (l.validityType === "tillExam" && !l.validityDate) return "";
+  let expiry = l.validityDate || l.idCardValidity || (l.enrolledDate && getValidityDateFromType(l.validityType,l.enrolledDate)) || "";
+  if (isMonthlyFeeStudent(l) && l.enrolledDate) {
+    const {cursor} = monthlyState(l);
+    if (cursor > 0) {
+      const paidUntil = addMonths(l.enrolledDate,cursor);
+      if (paidUntil > expiry) expiry = paidUntil;
+    }
+  }
+  return expiry;
+}
+
+async function refreshHistory() {
+  const version = ++historyVersion;
+  historyState = "Loading attendance...";
+  renderMonitor();
+  const rows = [];
+  try {
+    if (supabaseClient) {
+      for (let offset = 0; ; offset += 500) {
+        const {data,error} = await selectCenterRows(supabaseMasterTable,"data")
+          .like("master_type","attendance_%").order("id").range(offset,offset+499);
+        if (version !== historyVersion) return;
+        if (error) throw error;
+        for (const row of data) rows.push(row.data);
+        if (data.length < 500) break;
+      }
+    } else {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(prefix+"attendance_")) rows.push(...Object.values(JSON.parse(localStorage.getItem(key))));
+      }
+    }
+    historyRows = rows.filter(r=>r?.student && r.date && ["Present","Absent"].includes(r.mark))
+      .sort((a,b)=>b.date.localeCompare(a.date));
+    historyState = "";
+  } catch {
+    if (version !== historyVersion) return;
+    historyState = "Attendance unavailable. Check connection.";
+  }
+  if (activeDesk === "monitor") renderMonitor();
+}
+
+function trackTable(headers,rows) {
+  return '<div class="mon-scroll"><table><thead><tr>' +
+    headers.map(h=>"<th>"+escapeHtml(h)+"</th>").join("") + "</tr></thead><tbody>" +
+    (rows.map(cells=>"<tr>"+cells.map(cell=>"<td>"+cell+"</td>").join("")+"</tr>").join("") ||
+      '<tr><td colspan="'+headers.length+'">No matching records</td></tr>') + "</tbody></table></div>";
+}
+
+function attendanceRate(p,a) {
+  return p+a ? Math.round(1000*p/(p+a))/10 + "%" : "-";
+}
+
+function renderTracking(items) {
+  const isDay = period === "Day";
+  const day = monDate.value || todayPlus(0);
+  const today = todayPlus(0);
+  const range = isDay ? {start:day,end:day} : period === "Week" ? getWeekRange(day) : getMonthRange(day);
+  const valid = trackView === "validity", absent = trackView === "absence";
+  const refresh = '<button class="ghost-button" data-action="refresh">Refresh</button>';
+  if (!valid && historyState) {
+    tracking.innerHTML = historyState + " " + refresh;
+    tracking.onclick = e=>{ if (e.target.dataset.action === "refresh") refreshHistory(); };
+    return;
+  }
+  const histories = new Map();
+  if (!valid) for (const r of historyRows) {
+    if (r.date > today) continue;
+    if (!histories.has(r.student)) histories.set(r.student,[]);
+    histories.get(r.student).push(r);
+  }
+  const batchName = l=>batchOf(l)?.batchName || l.admissionBatchName || "Unassigned";
+  const profile = items.map(l=>{
+    const history = histories.get(l.id) || [];
+    const records = history.filter(r=>r.date >= range.start && r.date <= range.end);
+    const p = records.filter(r=>r.mark==="Present").length, a = records.length-p;
+    const firstPresent = history.findIndex(r=>r.mark==="Present");
+    const streak = firstPresent === -1 ? history.length : firstPresent;
+    const expiry = courseExpiry(l);
+    const state = !expiry ? (l.validityType === "tillExam" ? "Till exam" : "Missing date") :
+      expiry < today ? "Expired" : expiry <= todayPlus(15) ? "Within 15 days" : "Valid";
+    return {l,history,p,a,streak,expiry,state,records,batch:batchName(l)};
+  }).filter(x=>valid || (absent ? activeStudent(x.l) && x.streak >= 3 :
+    x.records.length || (activeStudent(x.l) && admissionDay(x.l) <= range.end)));
+  const tally = list => {
+    const p = list.reduce((n,x)=>n+x.p,0), a = list.reduce((n,x)=>n+x.a,0);
+    return [p,a,list.filter(x=>!x.records.length).length,attendanceRate(p,a)];
+  };
+  const filters = valid ? ["All","Expired","Within 15 days","Valid","Till exam","Missing date"] :
+    absent ? ["All","3-4 days","5-6 days","7+ days"] : ["All","Present","Absent",isDay ? "Unmarked" : "No entries"];
+  if (!filters.includes(trackFilter)) trackFilter = "All";
+  function group(x,key) {
+    if (key === "All") return true;
+    if (valid) return x.state === key;
+    if (absent) return key === (x.streak>=7 ? "7+ days" : x.streak>=5 ? "5-6 days" : "3-4 days");
+    return key==="Present" ? x.p>0 : key==="Absent" ? x.a>0 : !x.records.length;
+  }
+  const visible = profile.filter(x=>group(x,trackFilter));
+  if (valid) visible.sort((x,y)=>(x.expiry || "9999").localeCompare(y.expiry || "9999"));
+  if (absent) visible.sort((x,y)=>y.streak-x.streak);
+  const action = (key,label,id) => '<button class="small-button" data-action="'+key+'" data-id="'+escapeHtml(id)+'">'+label+'</button>';
+  const counts = filters.map((key,i)=>'<button class="'+(absent && i ? "level"+[0,3,5,7][i] : "")+'" data-filter="'+key+'" aria-pressed="'+(trackFilter===key)+'">'+key+
+    '<strong>'+profile.filter(x=>group(x,key)).length+'</strong></button>').join("");
+  const overview = !valid && !absent;
+  const summary = new Map();
+  for (const x of profile) {
+    if (!summary.has(x.batch)) summary.set(x.batch,[]);
+    summary.get(x.batch).push(x);
+  }
+  const summaryRows = [...summary].map(([name,list])=>[escapeHtml(name),list.length,...tally(list)]);
+  const headers = ["Student","Batch",...(valid ? ["Admission","Valid until","Status","Action"] :
+    absent ? ["Absent streak","Last absent","Last present","Next follow-up","Contact"] :
+    ["Present","Absent","Attendance","History"])];
+  const rows = visible.map(x=>{
+    const {l,streak,history,expiry,state} = x;
+    const base = ["<b>"+escapeHtml(l.studentName)+"</b><br>"+escapeHtml(l.studentId || "-"),escapeHtml(x.batch)];
+    if (valid) return [...base,l.enrolledDate ? formatDate(l.enrolledDate) : "-",expiry ? formatDate(expiry) : "-",
+      '<span class="track-level '+(state==="Expired"?"level7":state==="Within 15 days"?"level3":"")+'">'+state+'</span>',
+      action("renew","Renew",l.id)];
+    if (absent) {
+      const phone = normalizePhone(l.phone || l.parentPhone);
+      const follow = l.attendanceFollowup;
+      return [...base,'<span class="track-level level'+(streak>=7?7:streak>=5?5:3)+'">'+streak+" days</span>",
+        formatDate(history[0].date),history[streak] ? formatDate(history[streak].date) : "-",
+        follow ? formatDate(follow) : "-",(phone ? '<a href="tel:+'+escapeHtml(phone)+'">Call '+escapeHtml(l.phone || l.parentPhone)+'</a> ' : "")+
+        action("call","Call response",l.id)+" "+action("history","History",l.id)];
+    }
+    return [...base,x.p,x.a,attendanceRate(x.p,x.a),action("history","History",l.id)];
+  });
+  const scheduled = l=>schedules.some(s=>s.classDate===day && s.classBatch===batchOf(l)?.batchName && s.classBatch);
+  const unmarked = profile.filter(x=>!x.records.length && scheduled(x.l));
+  const tools = overview ? '<select id="trackPeriod" aria-label="Report period">'+["Day","Week","Month"].map(v=>"<option"+(v===period?" selected":"")+">"+v+"</option>").join("")+
+    '</select><button class="ghost-button" data-action="pdf">Attendance PDF</button><button class="ghost-button" data-action="excel">Excel</button>'+
+    (isDay && unmarked.length && monBatch.value && !getDeskSearch() ? '<button class="ghost-button" data-action="finish">Mark '+unmarked.length+' unmarked absent</button>' : "") : "";
+  tracking.innerHTML = '<div class="track-tools">'+tools+(valid?"":refresh)+'</div><div class="track-counts">'+counts+'</div>'+
+    (overview ? "<h3>"+formatDate(range.start)+(isDay?"":" to "+formatDate(range.end))+" | "+tally(profile)[3]+" attendance</h3>"+
+    trackTable(["Batch","Students","Present marks","Absent marks",isDay?"Unmarked":"No entries","Attendance"],summaryRows)+
+    "<p>Attendance % = Present / (Present + Absent)</p>" : "<h3>"+(valid ? "Course validity" : "Consecutive recorded absences")+"</h3>")+
+    trackTable(headers,rows);
+  tracking.onchange = e=>{
+    if (e.target.id==="trackPeriod") { period=e.target.value; trackFilter="All"; renderMonitor(); }
+  };
+  tracking.onclick = e=>{
+    const {filter,action,id} = e.target.dataset;
+    if (filter) { trackFilter=filter; return renderMonitor(); }
+    if (action==="refresh") return refreshHistory();
+    if (action==="finish") return closeBatchAttendance(unmarked,day);
+    if (action==="pdf" || action==="excel") return attendanceExport(visible,range,action);
+    const x = visible.find(item=>item.l.id===id);
+    if (!x) return;
+    if (action==="call") return openLeadDetail(id,"attendance");
+    if (action==="renew") return renewCourse(x.l,x.expiry);
+    if (action==="history") {
+      trackDialog.querySelector("h2").textContent = x.l.studentName+" | Attendance history";
+      trackBody.innerHTML = trackTable(["Date","Mark","Time","Batch"],x.history.map(r=>[formatDate(r.date),
+        escapeHtml(r.mark),escapeHtml(r.time || "-"),escapeHtml(schedulerMasters.batches.find(b=>b.id===r.batch)?.batchName || "-")]));
+      trackDialog.showModal();
+    }
+  };
+}
+
+async function closeBatchAttendance(list,day) {
+  if (day > todayPlus(0) || !confirm("Classes finished on "+formatDate(day)+"? Mark "+list.length+" unmarked students absent?")) return;
+  const key = "attendance_"+day;
+  const rows = list.map(({l})=>({
+    id:prefix+key+":"+l.id,master_type:key,updated_at:new Date().toISOString(),
+    data:{student:l.id,batch:batchOf(l)?.id,date:day,mark:"Absent",time:getCurrentTimeInput(),by:currentUser.loginId}
+  }));
+  if (supabaseClient) {
+    // Never overwrite a late QR scan or another employee's mark.
+    const {error} = await supabaseClient.from(supabaseMasterTable).upsert(rows,{onConflict:"id",ignoreDuplicates:true});
+    if (error) return alert("Attendance save failed. Refresh and retry.");
+    const {data:blanks,error:blankError} = await selectCenterRows(supabaseMasterTable,"id")
+      .eq("master_type",key).eq("data->>mark","Unmarked");
+    if (blankError) alert("Check unmarked records after refresh.");
+    const ids = new Set((blanks || []).map(r=>r.id));
+    for (const row of rows.filter(r=>ids.has(r.id))) {
+      const {error} = await supabaseClient.from(supabaseMasterTable)
+        .update({data:row.data,updated_at:row.updated_at}).eq("id",row.id).eq("data->>mark","Unmarked");
+      if (error) { alert("Some marks could not be saved. Refresh and check."); break; }
+    }
+  } else {
+    const records = JSON.parse(localStorage.getItem(prefix+key) || "{}");
+    for (const {data} of rows) if (!records[data.student] || records[data.student].mark==="Unmarked") records[data.student]=data;
+    localStorage.setItem(prefix+key,JSON.stringify(records));
+  }
+  await refreshHistory();
+}
+
+function renewCourse(l,expiry) {
+  const start = expiry && expiry > todayPlus(0) ? expiry : todayPlus(0);
+  trackDialog.querySelector("h2").textContent = l.studentName+" | Renew validity";
+  trackBody.innerHTML = '<form><strong>Current expiry: '+(expiry?formatDate(expiry):"Not recorded")+'</strong>'+
+    '<label>Extension<select name="term"><option value="1">1 month</option><option value="6">6 months</option><option value="12">1 year</option><option value="36">3 years</option></select></label>'+
+    '<label>New valid until<input type="date" name="expiry" required min="'+addDaysLocal(start,1)+'" value="'+addMonths(start,1)+'"></label>'+
+    '<p>Validity only. No fee or payment changes.</p><button type="submit" class="primary-button">Save renewal</button></form>'+
+    trackTable(["Renewed","Previous expiry","New expiry"],(l.renewals || []).map(r=>[formatDate(r.date),r.previous ? formatDate(r.previous) : "-",formatDate(r.until)]));
+  const form = trackBody.querySelector("form");
+  form.elements.term.onchange = ()=>form.elements.expiry.value = addMonths(start,Number(form.elements.term.value));
+  form.onsubmit = async e=>{
+    e.preventDefault();
+    const until = form.elements.expiry.value;
+    if (until <= start || !canAccessDesk(currentUser,"monitor")) return;
+    const updated = {...l,validityDate:until,idCardValidity:until,renewals:[...(l.renewals || []),
+      {date:todayPlus(0),previous:expiry,until,by:currentUser.loginId}]};
+    form.querySelector("button").disabled = true;
+    if (supabaseClient) {
+      const {data:latest} = await supabaseClient.from(supabaseTable).select("data,updated_at").eq("id",prefix+l.id).maybeSingle();
+      if (!latest || (latest.data.validityDate || "") !== (l.validityDate || "")) {
+        form.querySelector("button").disabled = false;
+        return alert("Refresh student data before renewing.");
+      }
+      Object.assign(updated,latest.data,{validityDate:until,idCardValidity:until,renewals:updated.renewals});
+      const {data,error} = await supabaseClient.from(supabaseTable).update({data:updated,updated_at:new Date().toISOString()})
+        .eq("id",prefix+l.id).eq("updated_at",latest.updated_at).select("id");
+      if (error || !data?.length) {
+        form.querySelector("button").disabled = false;
+        return alert("Not saved. Reload the latest student record and retry.");
+      }
+    }
+    Object.assign(l,updated);
+    localStorage.setItem(storageKey,JSON.stringify(leads));
+    trackDialog.close();
+    render();
+  };
+  trackDialog.showModal();
+}
+
+function addDaysLocal(day,n) {
+  const d = new Date(day+"T12:00:00");
+  d.setDate(d.getDate()+n);
+  return toDateInputValue(d);
+}
+
+function attendanceExport(list,range,kind) {
+  if (!list.length) return alert("No matching students.");
+  const filename = center+"-attendance-"+range.start+"-"+range.end;
+  const headers = ["Roll no.","Student","Batch","Present","Absent","Attendance"];
+  const rows = list.map(({l,batch,p,a})=>[l.studentId || "-",l.studentName || "-",batch,p,a,attendanceRate(p,a)]);
+  if (kind==="excel") {
+    if (!window.XLSX) return alert("Excel library unavailable. Check internet and reload.");
+    const wb = XLSX.utils.book_new();
+    const sheet = (name,table,widths)=>{
+      const ws = XLSX.utils.aoa_to_sheet(table);
+      ws["!cols"] = widths.map(wch=>({wch}));
+      XLSX.utils.book_append_sheet(wb,ws,name);
+    };
+    sheet("Attendance",[[center,range.start,range.end],headers,...rows],[16,30,30,12,12,16]);
+    sheet("Daily marks",[["Date","Roll no.","Name","Batch","Attendance","Time"],...list.flatMap(({l,batch,records})=>
+      records.map(r=>[r.date,l.studentId,l.studentName,batch,r.mark,r.time || ""]))],[15,16,30,30,14,14]);
+    return XLSX.writeFile(wb,filename+".xlsx");
+  }
+  if (!window.jspdf) return alert("PDF library unavailable.");
+  const pdf = new window.jspdf.jsPDF();
+  const widths = [27,45,48,19,19,28];
+  let y = 0;
+  function line(cells,heading=false) {
+    pdf.setFont("helvetica",heading?"bold":"normal");
+    pdf.setFontSize(9);
+    const lines = cells.map((c,i)=>pdf.splitTextToSize(String(c),widths[i]-3));
+    const h = 4+4*Math.max(...lines.map(a=>a.length));
+    if (y+h>282 && !heading) page();
+    pdf.setFont("helvetica",heading?"bold":"normal");
+    if (heading) { pdf.setFillColor(220,238,236); pdf.rect(12,y,186,h,"F"); }
+    let x = 13;
+    lines.forEach((part,i)=>{pdf.text(part,x,y+5); x+=widths[i];});
+    y+=h;
+  }
+  function page() {
+    if (y) pdf.addPage();
+    pdf.setFontSize(13);
+    pdf.text("Competition Club | Attendance | "+document.querySelector("[data-center-label]").textContent,12,14);
+    pdf.setFontSize(10);
+    pdf.text(range.start+" to "+range.end+" | "+trackFilter+" | Page "+pdf.getNumberOfPages(),12,21);
+    y=26;
+    line(headers,true);
+  }
+  page();
+  rows.forEach(r=>line(r));
+  pdf.save(filename+".pdf");
+}
+
 function renderMonitor() {
+  const fees = trackView === "fees";
+  monitor.classList.toggle("tracking-mode",!fees);
+  monitor.classList.toggle("today-only",trackView === "validity" || trackView === "absence");
+  tracking.hidden = fees;
+  document.querySelectorAll("#monitorViews button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===trackView));
+  document.querySelector("#monScan").hidden = !fees;
   lookupButton.hidden = currentUser?.role !== "admin";
   const people = roster();
   const batches = schedulerMasters.batches;
@@ -6071,6 +6384,7 @@ function renderMonitor() {
   const until = todayPlus(7);
   const items = people.filter(selectedBatch).filter(l =>
     [l.studentName,l.phone,l.course,l.studentId,l.studentStatus,batchOf(l)?.batchName].join(" ").toLowerCase().includes(getDeskSearch()));
+  if (!fees) return renderTracking(items);
   const present = l => attendance[l.id]?.mark === "Present";
   const pending = l => getPendingFee(l);
   const totals = list => formatMoney(list.reduce((n,l) => n + pending(l), 0));
@@ -6211,6 +6525,8 @@ async function markStudent(l,mark,scan=false) {
     }
   }
   if (date === monDate.value) {
+    historyRows = historyRows.filter(r=>r.date !== date || r.student !== l.id);
+    historyRows.push(record);
     attendance[l.id] = record;
     localStorage.setItem(prefix + key,JSON.stringify(attendance));
     renderMonitor();
@@ -6333,17 +6649,21 @@ function runStation(mode) {
     const pending = new Set();
     for (const {lead,time} of entries) {
       const balance = getPendingFee(lead);
-      if (!balance) continue;
+      const expiry = courseExpiry(lead);
+      const expired = expiry && expiry < todayPlus(0);
+      if (!balance && !expired) continue;
       pending.add(lead.id);
       const due = getFeeDueDate(lead);
       const article = document.createElement("article");
       const name = document.createElement("strong");
       name.textContent = [time,lead.studentName,lead.studentId,lead.admissionBatchName].filter(Boolean).join(" | ");
-      article.append(name,"Pending: Rs " + formatMoney(balance) + " | " +
+      article.append(name);
+      if (expired) article.append("Course expired: " + formatDate(expiry),document.createElement("br"));
+      if (balance) article.append("Pending: Rs " + formatMoney(balance) + " | " +
         (due ? (due < todayPlus(0) ? "Overdue: " : "Due: ") + formatDate(due) : "Date not recorded"));
       list.append(article);
     }
-    if (!pending.size) list.textContent = "No pending fees among today's check-ins.";
+    if (!pending.size) list.textContent = "No fee or expiry alerts for today's check-ins.";
     if ([...pending].some(id=>!known.has(id))) tone(false);
     known = pending;
     status.textContent = "Updated " + new Date().toLocaleTimeString("en-IN");

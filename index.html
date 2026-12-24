@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
-    <link rel="stylesheet" href="styles.css?v=kiosk-logo1" />
+    <link rel="stylesheet" href="styles.css?v=attendance4" />
   </head>
   <body class="landing-mode choosing-center">
     <main class="app-shell">
@@ -129,6 +129,12 @@
       </section>
 
       <section id="monitor" class="hidden">
+        <nav id="monitorViews" aria-label="Monitoring">
+          <button data-view="fees" aria-pressed="true">Students &amp; Fees</button>
+          <button data-view="attendance">Attendance Dashboard</button>
+          <button data-view="absence">Absentee Tracking</button>
+          <button data-view="validity">Validity Alerts</button>
+        </nav>
         <div class="mon-bar">
           <label>Batch<select id="monBatch"></select></label>
           <label>Attendance date<input type="date" id="monDate"></label>
@@ -140,6 +146,7 @@
         </div>
         <div id="monStats"></div>
         <div id="monContent"></div>
+        <div id="tracking" hidden></div>
       </section>
       <section class="metrics enquiry-desk pipeline-desk" aria-label="Enquiry and demo summary">
         <article>
@@ -1521,6 +1528,10 @@
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script src="supabase-config.js"></script>
+    <dialog id="trackingDialog">
+      <div class="dialog-header"><h2></h2><button class="ghost-button" type="button">Close</button></div>
+      <div id="trackingBody"></div>
+    </dialog>
     <dialog id="scanner">
       <form method="dialog" class="dialog-header"><h2 id="scanTitle"></h2><button class="ghost-button">Close</button></form>
       <div id="scanInputs">
@@ -1566,10 +1577,10 @@
             <h1></h1><strong></strong><p></p>
           </div>
         </section>
-        <section id="alerts" hidden><h1>Pending fee alerts</h1><div id="arrivals"></div></section>
+        <section id="alerts" hidden><h1>Fee &amp; validity alerts</h1><div id="arrivals"></div></section>
         <p role="status" id="stationStatus"></p>
       </main>
     </template>
-    <script src="app.js?v=station3"></script>
+    <script src="app.js?v=attendance4"></script>
   </body>
 </html>
