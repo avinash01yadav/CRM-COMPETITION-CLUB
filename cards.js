@@ -7,7 +7,7 @@ window.createCardDesk = function({center,client,cropImageFile,escapeHtml:esc,for
     email:"Email / ईमेल", address:"Address / पूरा पता", blood:"Blood group / रक्त समूह",
     emergency:"Emergency contact / आपातकालीन नंबर", course:"Course / कोर्स"
   };
-  const registrationUrl = "https://avinash01yadav.github.io/CRM-COMPETITION-CLUB/?station=register&center="+center;
+  const registrationUrl = "https://avinash01yadav.github.io/CRM-COMPETITION-CLUB/register.html?center="+center;
   const image = value => /^data:image\/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+$/.test(value || "") ? value : "";
   const day = () => new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Kolkata"});
   function register() {

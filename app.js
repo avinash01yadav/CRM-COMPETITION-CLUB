@@ -14,7 +14,7 @@ document.querySelectorAll("[data-switch-center]").forEach((button) => {
 });
 
 const stationParams = new URLSearchParams(location.search);
-const stationMode = stationParams.get("station");
+const stationMode = document.body.hasAttribute("data-registration") ? "register" : stationParams.get("station");
 const stationCenter = stationParams.get("center");
 if (["kiosk","reception","register"].includes(stationMode) && ["alambagh","kapoorthala"].includes(stationCenter)) {
   startCenter(stationCenter,stationMode);

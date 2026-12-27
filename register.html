@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Competition Club | Student Registration</title>
+    <link rel="stylesheet" href="styles.css?v=cards2">
+  </head>
+  <body class="registration" data-registration>
+    <main>
+      <img class="regBrand" src="assets/logo-cc-straight.jpg" alt="Competition Club">
+      <h1>Student ID Registration<br>विद्यार्थी पहचान पत्र पंजीकरण</h1>
+      <p id="registrationStatus">Loading form… / फॉर्म खुल रहा है…</p>
+    </main>
+    <dialog id="photoCropDialog">
+      <form method="dialog" id="photoCropForm">
+        <div class="dialog-header">
+          <div>
+            <p class="eyebrow">Student Photo</p>
+            <h2 id="photoCropTitle">Crop Photo</h2>
+          </div>
+          <button class="icon-button" id="closePhotoCropBtn" type="button" aria-label="Close">x</button>
+        </div>
+
+        <div class="photo-crop-workspace">
+          <canvas id="photoCropCanvas" width="260" height="320"></canvas>
+          <label>
+            Zoom
+            <input id="photoCropZoom" type="range" min="1" max="3" value="1" step="0.01" />
+          </label>
+          <p class="helper-text">Photo ko drag karke face center me set karein, phir Use Photo dabayein.</p>
+        </div>
+
+        <div class="dialog-actions">
+          <span></span>
+          <div>
+            <button class="ghost-button" id="cancelPhotoCropBtn" type="button">Cancel</button>
+            <button class="primary-button" id="savePhotoCropBtn" type="button">Use Photo</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="supabase-config.js"></script>
+    <script src="cards.js?v=2"></script>
+    <script src="app.js?v=cards2"></script>
+    <script>
+      const pending = document.querySelector("#registrationStatus");
+      if (pending) pending.textContent = "Form unavailable. Please contact reception. / फॉर्म नहीं खुला। कृपया रिसेप्शन से संपर्क करें।";
+    </script>
+  </body>
+</html>

@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
+    <script>
+      const route = new URLSearchParams(location.search);
+      if (route.get("station") === "register") {
+        document.documentElement.hidden = true;
+        location.replace("register.html?center=" + encodeURIComponent(route.get("center") || ""));
+      }
+    </script>
     <link rel="stylesheet" href="styles.css?v=cards1" />
   </head>
   <body class="landing-mode choosing-center">
@@ -1582,7 +1589,7 @@
         <p role="status" id="stationStatus"></p>
       </main>
     </template>
-    <script src="cards.js?v=1"></script>
-    <script src="app.js?v=cards1"></script>
+    <script src="cards.js?v=2"></script>
+    <script src="app.js?v=cards2"></script>
   </body>
 </html>
