@@ -1298,6 +1298,33 @@ textarea {
   white-space: nowrap;
 }
 
+.registration main { width:min(740px,94%); margin:22px auto; padding:20px; background:white; }
+.registration .regBrand { display:block; width:min(100%,410px); margin:auto; }
+.regBranch,.registration h1 { text-align:center; color:#323279; }
+.registration h1 { font-size:22px; line-height:1.4; }
+.registration fieldset { min-width:0; margin:20px 0; border:0; border-top:1px solid var(--line); padding:14px 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.registration legend { color:#14615f; font-size:17px; font-weight:bold; padding-right:12px; }
+.registration label { display:grid; gap:6px; font-size:14px; min-width:0; }
+.registration input,.registration select,.registration textarea { min-width:0; width:100%; font-size:16px; }
+.registration label img { max-width:125px; }
+.registration .regConsent { display:flex; align-items:start; }
+.registration .regConsent input,.cardDesk input[type=checkbox] { width:18px; height:18px; flex-shrink:0; }
+.registration main button { width:100%; }
+.cardDesk article,.regQR { display:flex; gap:12px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--line); padding:12px 0; }
+.cardDesk article>div,.regQR>div { flex:1 1 190px; overflow-wrap:anywhere; }
+.cardDesk .track-tools { margin:16px 0; }
+.regQR img,.verifyPhoto { width:136px; }
+.verifySign { max-width:160px; }
+.regQR a { display:block; margin:12px 0; }
+.cardFaces { display:flex; flex-wrap:wrap; gap:16px; }
+.cardFaces canvas { width:min(100%,284px); height:auto; }
+.cardDesk .book-detail-grid { overflow-wrap:anywhere; }
+@media(max-width:600px) {
+  .registration fieldset { grid-template-columns:minmax(0,1fr); }
+  .registration main { padding:14px; }
+  .registration h1 { font-size:19px; }
+}
+
 .id-card-workspace {
   display: grid;
   grid-template-columns: minmax(190px, 0.8fr) minmax(280px, 1.2fr);

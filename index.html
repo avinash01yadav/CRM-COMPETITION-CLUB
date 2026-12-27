@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Competition Club Admissions</title>
-    <link rel="stylesheet" href="styles.css?v=attendance4" />
+    <link rel="stylesheet" href="styles.css?v=cards1" />
   </head>
   <body class="landing-mode choosing-center">
     <main class="app-shell">
@@ -134,6 +134,7 @@
           <button data-view="attendance">Attendance Dashboard</button>
           <button data-view="absence">Absentee Tracking</button>
           <button data-view="validity">Validity Alerts</button>
+          <button data-view="cards">Registration &amp; ID Cards</button>
         </nav>
         <div class="mon-bar">
           <label>Batch<select id="monBatch"></select></label>
@@ -1196,7 +1197,7 @@
           <span></span>
           <div>
             <button class="ghost-button" id="cancelIdCardBtn" type="button">Cancel</button>
-            <button class="ghost-button" id="printIdCardBtn" type="button">Print</button>
+            <button class="ghost-button" id="printIdCardBtn" type="button">Print PDF</button>
             <button class="primary-button" type="submit">Save ID Card</button>
           </div>
         </div>
@@ -1581,6 +1582,7 @@
         <p role="status" id="stationStatus"></p>
       </main>
     </template>
-    <script src="app.js?v=attendance4"></script>
+    <script src="cards.js?v=1"></script>
+    <script src="app.js?v=cards1"></script>
   </body>
 </html>

@@ -16,7 +16,7 @@ document.querySelectorAll("[data-switch-center]").forEach((button) => {
 const stationParams = new URLSearchParams(location.search);
 const stationMode = stationParams.get("station");
 const stationCenter = stationParams.get("center");
-if (["kiosk","reception"].includes(stationMode) && ["alambagh","kapoorthala"].includes(stationCenter)) {
+if (["kiosk","reception","register"].includes(stationMode) && ["alambagh","kapoorthala"].includes(stationCenter)) {
   startCenter(stationCenter,stationMode);
 }
 
@@ -75,6 +75,27 @@ function upsertCenterRows(table, rows) {
   return supabaseClient.from(table).upsert(scoped, { onConflict: "id" });
 }
 
+let photoCropResolve = null;
+let photoCropReject = null;
+let photoCropImage = null;
+let photoCropState = { zoom: 1, offsetX: 0, offsetY: 0, dragging: false, lastX: 0, lastY: 0 };
+const cards = window.createCardDesk({center,client:supabaseClient,cropImageFile,escapeHtml,formatDate,
+  batchName:l=>batchOf(l)?.batchName || l.admissionBatchName,courseExpiry,
+  issue:async list=>{
+    for (const l of list) {
+      l.idCardGenerated = true;
+      l.idCardGeneratedAt = new Date().toISOString();
+    }
+    localStorage.setItem(storageKey,JSON.stringify(leads));
+    await saveLeadsToSupabase(list);
+    render();
+  }});
+if (station === "register") {
+  bindCropControls();
+  setupPhotoCropCanvas();
+  cards.register();
+  return;
+}
 if (station) {
   runStation(station);
   return;
@@ -109,9 +130,10 @@ trackDialog.querySelector("button").onclick = () => trackDialog.close();
 document.querySelector("#monitorViews").onclick = event => {
   if (!event.target.dataset.view) return;
   trackView = event.target.dataset.view;
+  if (trackView !== "cards") cards.lock();
   trackFilter = "All";
   if (trackView === "fees") loadRegister();
-  else if (trackView === "validity") renderMonitor();
+  else if (["validity","cards"].includes(trackView)) renderMonitor();
   else refreshHistory();
 };
 let attendance = {};
@@ -129,10 +151,6 @@ const lookupButton = document.querySelector("#monLookup");
 document.querySelector("#monScan").onclick = () => scanCards("attendance");
 lookupButton.onclick = () => scanCards("details");
 const openMaterialFolders = new Set();
-let photoCropResolve = null;
-let photoCropReject = null;
-let photoCropImage = null;
-let photoCropState = { zoom: 1, offsetX: 0, offsetY: 0, dragging: false, lastX: 0, lastY: 0 };
 
 const elements = {
   totalCount: document.querySelector("#totalCount"),
@@ -273,6 +291,8 @@ document.querySelector("#closeAdmissionDocsBtn").addEventListener("click", close
 document.querySelector("#cancelAdmissionDocsBtn").addEventListener("click", closeAdmissionDocs);
 document.querySelector("#admissionPhotoUpload").addEventListener("change", updateAdmissionDocsPhoto);
 document.querySelector("#admissionAadhaarUpload").addEventListener("change", updateAdmissionDocsAadhaar);
+bindCropControls();
+function bindCropControls() {
 document.querySelector("#closePhotoCropBtn").addEventListener("click", cancelPhotoCrop);
 document.querySelector("#cancelPhotoCropBtn").addEventListener("click", cancelPhotoCrop);
 document.querySelector("#savePhotoCropBtn").addEventListener("click", savePhotoCrop);
@@ -281,6 +301,7 @@ document.querySelector("#photoCropDialog").addEventListener("cancel", (event) =>
   event.preventDefault();
   cancelPhotoCrop();
 });
+}
 document.querySelector("#closeStudentFeeScheduleBtn").addEventListener("click", closeStudentFeeScheduleDialog);
 document.querySelector("#cancelStudentFeeScheduleBtn").addEventListener("click", closeStudentFeeScheduleDialog);
 document.querySelector("#addStudentPendingInstallmentBtn").addEventListener("click", () => addStudentPendingInstallmentRow());
@@ -835,6 +856,9 @@ function render() {
 }
 
 function showLandingScreen() {
+  cards.lock();
+  tracking.replaceChildren();
+  trackView = "fees";
   document.body.classList.add("landing-mode");
   activeDesk = "";
 }
@@ -1879,18 +1903,23 @@ function updateMaterialStatus(message, type = "ok") {
   elements.materialUploadStatus.classList.toggle("error", type === "error");
 }
 
-function openIdCard(id) {
+let cardFormData = {};
+async function openIdCard(id) {
   const lead = leads.find((item) => item.id === id);
   if (!lead) return;
+  cardFormData = supabaseClient ? await cards.verifiedForm(lead) : {};
+  if (!cardFormData || activeDesk !== "student") return;
 
   document.querySelector("#idCardLeadId").value = id;
-  document.querySelector("#idCardValidityInput").value = lead.idCardValidity || todayPlus(365);
+  document.querySelector("#idCardValidityInput").value = courseExpiry(lead);
   document.querySelector("#idCardPhotoInput").value = "";
   updateIdCardPreview();
   elements.idCardDialog.showModal();
 }
 
 function closeIdCard() {
+  cardFormData = {};
+  elements.idCardPreview.replaceChildren();
   elements.idCardDialog.close();
 }
 
@@ -1901,7 +1930,8 @@ function updateIdCardPhoto(event) {
 
   cropImageFile(file)
     .then((photo) => {
-      lead.studentPhoto = photo;
+      cardFormData.photo = photo;
+      cardFormData.replaced = true;
       updateIdCardPreview();
     })
     .catch((error) => {
@@ -2078,7 +2108,7 @@ function updateIdCardPreview() {
   if (!lead) return;
 
   const validity = document.querySelector("#idCardValidityInput").value || lead.idCardValidity || "";
-  elements.idCardPreview.innerHTML = buildIdCardHtml(lead, validity);
+  cards.preview(elements.idCardPreview,lead,cardFormData,validity);
 }
 
 function saveIdCard(event) {
@@ -2086,113 +2116,27 @@ function saveIdCard(event) {
   const lead = leads.find((item) => item.id === document.querySelector("#idCardLeadId").value);
   if (!lead) return;
 
+  if (cardFormData.replaced) lead.studentPhoto=cardFormData.photo;
   lead.idCardValidity = document.querySelector("#idCardValidityInput").value;
   lead.idCardGenerated = true;
   lead.idCardGeneratedAt = new Date().toISOString();
-  persist();
+  localStorage.setItem(storageKey,JSON.stringify(leads));
+  saveLeadsToSupabase([lead]);
   closeIdCard();
   render();
   switchDesk("student");
 }
 
-function printIdCard() {
-  const lead = leads.find((item) => item.id === document.querySelector("#idCardLeadId").value);
+async function printIdCard() {
+  const lead = leads.find(l=>l.id===document.querySelector("#idCardLeadId").value);
   if (!lead) return;
-
-  lead.idCardValidity = document.querySelector("#idCardValidityInput").value || lead.idCardValidity;
-  lead.idCardGenerated = true;
-  lead.idCardGeneratedAt = new Date().toISOString();
-  persist();
-  updateIdCardPreview();
-
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) {
-    alert("Popup blocked hai. Browser me popup allow karke phir Print dabayein.");
-    return;
+  const validity = document.querySelector("#idCardValidityInput").value;
+  if (await cards.download([{l:lead,form:cardFormData,validity}])) {
+    if (cardFormData.replaced) lead.studentPhoto=cardFormData.photo;
+    lead.idCardValidity = validity;
+    closeIdCard();
+    await cards.issue([lead]);
   }
-
-  printWindow.document.write(`
-    <!doctype html>
-    <html>
-      <head>
-        <title>${escapeHtml(lead.studentName)} ID Card</title>
-        <style>
-          body { margin: 0; padding: 24px; font-family: Arial, sans-serif; background: #f5f7fb; }
-          .print-card-wrap { width: 340px; margin: 0 auto; }
-          ${getIdCardPrintCss()}
-        </style>
-      </head>
-      <body>
-        <div class="print-card-wrap">${buildIdCardHtml(lead, lead.idCardValidity)}</div>
-        <script>window.onload = () => { window.print(); };</script>
-      </body>
-    </html>
-  `);
-  printWindow.document.close();
-  closeIdCard();
-  render();
-  switchDesk("student");
-}
-
-function buildIdCardHtml(lead, validity) {
-  const photo = lead.studentPhoto
-    ? `<img src="${lead.studentPhoto}" alt="${escapeHtml(lead.studentName)} photo" />`
-    : `<span>PHOTO</span>`;
-  const validText = validity ? formatDate(validity) : "Not set";
-
-  return `
-    <article class="id-card">
-      <div class="id-card-head">
-        <img class="id-header-logo" src="assets/logo-cc-straight.jpg" alt="Competition Club" />
-        <small>STUDENT ID CARD</small>
-      </div>
-      <div class="id-card-strip"></div>
-      <div class="id-card-body">
-        <div class="id-card-photo">${photo}</div>
-        <div class="id-card-title">
-          <h3>${escapeHtml(lead.studentName)}</h3>
-          <span>Valid till ${validText}</span>
-        </div>
-        <div class="id-card-info">
-          <p><b>Student Roll No.</b><span>${escapeHtml(lead.studentId || "")}</span></p>
-          <p><b>Course</b><span>${escapeHtml(lead.course || "")}</span></p>
-          <p><b>Mobile</b><span>${escapeHtml(lead.phone || "")}</span></p>
-          <p><b>Guardian</b><span>${escapeHtml(lead.parentName || "")}</span></p>
-          <p><b>Emergency</b><span>${escapeHtml(lead.emergencyPhone || lead.phone || "")}</span></p>
-        </div>
-      </div>
-      <div style="text-align:center">${cardCode(lead)}</div>
-      <div class="id-card-address">${escapeHtml(lead.address || "Competition Club")}</div>
-      <div class="id-card-foot">
-        <span>Issued by</span>
-        <strong>${escapeHtml(settings.instituteName)}</strong>
-        <span>Authorised Sign</span>
-      </div>
-    </article>
-  `;
-}
-
-function getIdCardPrintCss() {
-  return `
-    .id-card { width: 340px; overflow: hidden; border: 1px solid #d0d5dd; border-radius: 16px; background: #fff; color: #101828; box-shadow: 0 12px 30px rgba(16, 24, 40, 0.12); }
-    .id-card-head { padding: 8px 10px 10px; background: #cfe8fb; }
-    .id-header-logo { display: block; width: 100%; height: 54px; object-fit: contain; background: #cfe8fb; }
-    .id-card-head small { display: block; margin-top: 8px; padding: 5px 8px; border-radius: 999px; background: #423488; color: #fff; text-align: center; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
-    .id-card-strip { height: 5px; background: linear-gradient(90deg, #e31b3f, #f5b400, #8dd645, #159ca1, #423488); }
-    .id-card-body { display: grid; grid-template-columns: 108px 1fr; gap: 12px; padding: 14px; }
-    .id-card-photo { grid-row: span 2; width: 108px; height: 132px; display: grid; place-items: center; border: 2px solid #423488; border-radius: 12px; overflow: hidden; background: #f2f4f7; color: #667085; font-size: 12px; font-weight: 800; }
-    .id-card-photo img { width: 100%; height: 100%; object-fit: cover; }
-    .id-card-title h3 { margin: 0; color: #101828; font-size: 19px; line-height: 1.12; text-transform: uppercase; }
-    .id-card-title span { display: inline-flex; margin-top: 7px; padding: 4px 8px; border-radius: 999px; background: #e8f6ef; color: #067647; font-size: 11px; font-weight: 800; }
-    .id-card-info { grid-column: 1 / -1; display: grid; gap: 6px; margin-top: 4px; }
-    .id-card-info p { display: grid; grid-template-columns: 105px 1fr; gap: 8px; margin: 0; padding: 6px 8px; border-radius: 8px; background: #f8fafc; font-size: 11px; }
-    .id-card-info b { color: #475467; }
-    .id-card-info span { color: #101828; font-weight: 800; }
-    .id-card-address { margin: 0 14px 10px; padding: 7px 9px; border: 1px solid #eaecf0; border-radius: 8px; color: #475467; font-size: 10px; text-align: center; }
-    .id-card-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; padding: 12px 14px; background: #f8fafc; border-top: 1px solid #eaecf0; color: #475467; font-size: 10px; }
-    .id-card-foot strong { color: #423488; font-size: 11px; text-align: center; }
-    .id-card-foot span:last-child { text-align: right; border-top: 1px solid #98a2b3; padding-top: 5px; }
-  `;
 }
 
 function renderSchedules() {
@@ -6368,7 +6312,7 @@ function attendanceExport(list,range,kind) {
 function renderMonitor() {
   const fees = trackView === "fees";
   monitor.classList.toggle("tracking-mode",!fees);
-  monitor.classList.toggle("today-only",trackView === "validity" || trackView === "absence");
+  monitor.classList.toggle("today-only",["validity","absence","cards"].includes(trackView));
   tracking.hidden = fees;
   document.querySelectorAll("#monitorViews button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===trackView));
   document.querySelector("#monScan").hidden = !fees;
@@ -6384,6 +6328,10 @@ function renderMonitor() {
   const until = todayPlus(7);
   const items = people.filter(selectedBatch).filter(l =>
     [l.studentName,l.phone,l.course,l.studentId,l.studentStatus,batchOf(l)?.batchName].join(" ").toLowerCase().includes(getDeskSearch()));
+  if (trackView === "cards") {
+    tracking.onclick = tracking.onchange = null;
+    return cards.render(tracking,items,people);
+  }
   if (!fees) return renderTracking(items);
   const present = l => attendance[l.id]?.mark === "Present";
   const pending = l => getPendingFee(l);
