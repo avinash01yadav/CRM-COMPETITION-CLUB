@@ -96,21 +96,34 @@ window.createCardDesk = function({center,client,cropImageFile,escapeHtml:esc,for
     code.make();
     return code.createDataURL(8,32);
   }
-  const logo = new Image();
-  logo.src = "assets/logo-cc-straight.jpg";
   const mm = 12;
+  let brandImages;
+  function loadBrand() {
+    if (!brandImages) brandImages = Promise.all(["cc-logo.png","cc-tagline.png"].map(async src=>{
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      return img;
+    })).catch(error=>{brandImages=null;throw error;});
+    return brandImages;
+  }
   async function drawCard(l,form,validity,back) {
     const canvas = document.createElement("canvas");
     canvas.width = 54*mm;
     canvas.height = Math.round(85.6*mm);
     const ctx = canvas.getContext("2d");
-    const ink = "#19233c", blue = "#34337e";
+    const ink = "#152541", blue = "#252963", red = "#ce2142", muted = "#50617a";
     function block(x,y,w,h,color) {ctx.fillStyle=color;ctx.fillRect(x,y,w,h);}
     function text(value,x,y,width,size,bold=false,color=ink,align="left") {
       value = String(value || "-");
       ctx.textAlign = align;
       ctx.fillStyle = color;
-      ctx.font = (bold?"bold ":"")+size+"px Arial, sans-serif";
+      const font = () => (bold?"bold ":"")+size+"px Arial, sans-serif";
+      ctx.font = font();
+      while (size > 25 && ctx.measureText(value).width > width) {
+        size--;
+        ctx.font = font();
+      }
       ctx.fillText(value,x,y,width);
     }
     function mid(value,y,size,bold,color) {text(value,324,y,598,size,bold,color,"center");}
@@ -122,46 +135,79 @@ window.createCardDesk = function({center,client,cropImageFile,escapeHtml:esc,for
       const dx = img.width*ratio, dy = img.height*ratio;
       ctx.drawImage(img,x+(w-dx)/2,y+(h-dy)/2,dx,dy);
     }
-    block(0,0,648,1028,"white");
-    if (location.protocol==="file:") {
-      block(0,0,648,90,"#cbe8ff");
-      mid("Competition Club",64,54,true,blue);
-    } else {
-      await logo.decode();
-      ctx.drawImage(logo,0,0,648,90);
+    function ribbon(y,w,h,slant,color) {
+      ctx.fillStyle=color;
+      ctx.beginPath();
+      ctx.moveTo(648-w,y);
+      ctx.lineTo(648,y);
+      ctx.lineTo(648,y+h);
+      ctx.lineTo(648-w-slant,y+h);
+      ctx.fill();
     }
-    block(0,90,648,52,blue);
-    mid(branch+" Center, Lucknow",126,31,true,"white");
+    block(0,0,648,1028,"#c7e7fe");
+    // Same 15 x 3 mm punch guide on both faces, centred 5.5 mm from the top.
+    ctx.strokeStyle="#7c9eb9";
+    ctx.lineWidth=2;
+    ctx.setLineDash([7,6]);
+    ctx.beginPath();
+    ctx.roundRect(234,48,180,36,18);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const [wordmark,tagline] = await loadBrand();
+    ctx.imageSmoothingQuality = "high";
+    // Align both supplied artworks to the same edges below the ribbon slot.
+    ctx.globalCompositeOperation = "multiply";
+    ctx.drawImage(wordmark,36,103,576,62);
+    ctx.drawImage(tagline,36,171,576,28);
+    ctx.globalCompositeOperation = "source-over";
+    mid(branch.toUpperCase()+" CENTER, LUCKNOW",231,23,true,muted);
+    const band = back ? 60 : 230;
+    block(0,244,648,band,blue);
+    ribbon(244,65,band,back?36:125,"#393e85");
+    ribbon(244,17,band,back?36:125,red);
     const name = form.name || l.studentName;
     if (back) {
-      mid("ATTENDANCE QR",201,34,true,blue);
+      mid("ATTENDANCE QR",285,30,true,"white");
       ctx.imageSmoothingEnabled = false;
-      await picture(qr("CC:"+center+":"+l.id),80,218,488,488);
-      mid(name,741,35,true);
-      mid("Roll No. "+l.studentId,787,31,true,blue);
-      mid("Emergency: "+(form.emergency || l.emergencyPhone || l.parentPhone || "-"),838,29,true);
-      mid("Carry this card daily. Do not share it.",891,25);
-      mid("If found, return to Competition Club reception.",928,24);
-      mid("Issued: "+formatDate(day()),984,25,true,blue);
+      ctx.globalCompositeOperation = "multiply";
+      await picture(qr("CC:"+center+":"+l.id),(canvas.width-410)/2,306,410,410);
+      ctx.globalCompositeOperation = "source-over";
+      mid(name,742,34,true);
+      mid("Roll No. "+l.studentId,779,29,true,blue);
+      block(40,802,568,2,"#9abedb");
+      block(40,904,568,2,"#9abedb");
+      text("EMERGENCY",40,840,280,23,true,muted);
+      text("ISSUED ON",350,840,255,23,true,muted);
+      text(form.emergency || l.emergencyPhone || l.parentPhone,40,880,280,31,true);
+      text(formatDate(day()),350,880,255,30,true);
+      mid("Carry this card daily. Do not share it.",946,25,false,muted);
+      mid("If found, return to Competition Club reception.",980,25,false,muted);
     } else {
       const photo = image(form.photo || l.studentPhoto);
-      block(228,158,192,232,"#e2eaf3");
-      if (photo) await picture(photo,232,162,184,224);
-      else mid("PHOTO",280,26,true);
-      mid(name,434,41,true,blue);
-      mid("Student Roll No. "+(l.studentId || "-"),477,32,true);
-      const fields = [["Father",form.father || l.parentName],["Course",l.course],["Batch",batchName(l)],
-        ["Mobile",l.phone],["Blood group",form.blood || l.bloodGroup],["Valid till",validity ? formatDate(validity) : l.validityType==="tillExam"?"Till Exam":"Not recorded"]];
-      fields.forEach(([label,value],i)=>{
-        const y = 500+i*56;
-        if (!(i%2)) block(24,y,600,56,"#eef4fa");
-        text(label,35,y+37,179,26,false,"#425471");
-        text(value,224,y+37,385,29,true);
-      });
-      if (image(form.signature)) await picture(form.signature,48,850,204,87);
-      block(38,942,235,2,ink);block(375,942,235,2,ink);
-      text("Student signature",156,978,235,24,false,ink,"center");
-      text("Authorised sign",492,978,235,24,false,ink,"center");
+      block(40,254,172,210,"white");
+      if (photo) await picture(photo,45,259,162,200);
+      else text("PHOTO",75,368,120,26,true);
+      text("STUDENT ROLL NO.",239,293,280,24,true,"#cad9ff");
+      text(l.studentId,237,348,285,52,true,"white");
+      text("VALID TILL",239,397,225,23,true,"#cad9ff");
+      text(validity ? formatDate(validity) : l.validityType==="tillExam"?"Till Exam":"Not recorded",238,441,243,34,true,"white");
+      text(name,39,531,570,46,true,blue);
+      block(40,552,569,2,"#9abedb");
+      text("COURSE",40,586,560,22,true,muted);
+      text(l.course,40,621,568,32,true);
+      text("BATCH",40,659,560,22,true,muted);
+      text(batchName(l),40,694,568,32,true);
+      block(40,715,568,2,"#9abedb");
+      text("Father",40,762,144,27,false,muted);
+      text(form.father || l.parentName,163,762,445,30,true);
+      text("Mobile",40,819,133,27,false,muted);
+      text(l.phone,163,819,198,30,true);
+      text("Blood group",381,819,146,25,false,muted);
+      text(form.blood || l.bloodGroup,611,819,69,29,true,red,"right");
+      if (image(form.signature)) await picture(form.signature,48,861,204,70);
+      block(40,940,230,2,muted);block(378,940,230,2,muted);
+      text("Student signature",155,977,230,24,false,muted,"center");
+      text("Authorised sign",493,977,230,24,false,muted,"center");
     }
     block(0,1010,648,18,blue);block(0,1010,215,18,"#d72642");
     ctx.strokeStyle="#b5bed0";ctx.strokeRect(0,0,647,1026);
@@ -188,7 +234,9 @@ window.createCardDesk = function({center,client,cropImageFile,escapeHtml:esc,for
           if (offset || back) pdf.addPage();
           for (const [i,card] of cards.slice(offset,offset+9).entries()) {
             const canvas = await drawCard(card.l,card.form,card.validity ?? courseExpiry(card.l),back);
-            pdf.addImage(canvas.toDataURL("image/jpeg",0.97),"JPEG",24+(back?2-i%3:i%3)*54,20.1+Math.floor(i/3)*85.6,54,85.6);
+            const column = cards.length === 1 ? 1 : back ? 2-i%3 : i%3;
+            const row = cards.length === 1 ? 1 : Math.floor(i/3);
+            pdf.addImage(canvas.toDataURL("image/jpeg",0.97),"JPEG",24+column*54,20.1+row*85.6,54,85.6);
           }
         }
       }
