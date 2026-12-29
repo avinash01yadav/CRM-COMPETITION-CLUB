@@ -378,6 +378,16 @@ document.querySelector("#enrollmentValidityType").addEventListener("change", upd
 document.querySelector("#enrollmentPaymentMode").addEventListener("change", toggleEnrollmentTransactionField);
 document.querySelector("#enrollmentAadhaarNumber").addEventListener("input", formatEnrollmentAadhaarNumber);
 document.querySelector("#feeEditPaymentMode").addEventListener("change", toggleFeeEditTransactionField);
+const monthlyValidityInput = document.querySelector("#feeEditNewValidity");
+monthlyValidityInput.addEventListener("input", () => {
+  monthlyValidityInput.dataset.manual = monthlyValidityInput.value ? "yes" : "";
+});
+for (const id of ["feeEditPaymentAmount", "feeEditPaymentDate"]) {
+  document.getElementById(id).addEventListener("input", () => {
+    const lead = leads.find(item => item.id === document.querySelector("#feeEditLeadId").value);
+    if (lead && isMonthlyFeeStudent(lead)) suggestMonthlyValidity(lead);
+  });
+}
 document.querySelector("#closeStudentBtn").addEventListener("click", closeStudentForm);
 document.querySelector("#cancelStudentBtn").addEventListener("click", closeStudentForm);
 document.querySelector("#closeBookStudentBtn").addEventListener("click", closeBookStudentDetail);
@@ -2650,6 +2660,20 @@ function closeEnrollmentForm() {
   elements.enrollmentDialog.close();
 }
 
+function suggestMonthlyValidity(lead) {
+  const current = courseExpiry(lead);
+  const paymentDate = document.querySelector("#feeEditPaymentDate").value;
+  monthlyValidityInput.min = current > paymentDate ? current : paymentDate;
+  if (monthlyValidityInput.dataset.manual) return;
+  const projected = {...lead};
+  const amount = getMoney(document.querySelector("#feeEditPaymentAmount").value);
+  applyMonthlyPayment(projected, amount);
+  const {start, cursor} = monthlyState(projected);
+  const covered = cursor ? addMonths(start, cursor) : "";
+  const suggested = covered > current ? covered : current;
+  monthlyValidityInput.value = suggested >= monthlyValidityInput.min ? suggested : "";
+}
+
 function openFeeEditDialog(id) {
   const lead = leads.find((item) => item.id === id);
   if (!lead) return;
@@ -2669,11 +2693,20 @@ function openFeeEditDialog(id) {
   document.querySelector("#feeEditPending").value = formatMoney(pending);
   document.querySelector("#feeEditAdmissionPaymentMode").value = lead.paymentMode || "-";
   document.querySelector("#feeEditAdmissionTransactionId").value = lead.transactionId || "-";
-  document.querySelector("#feeEditValidity").value = getValidityDisplay(lead);
+  const monthly = isMonthlyFeeStudent(lead);
+  const expiry = monthly && courseExpiry(lead);
+  document.querySelector("#feeEditValidity").value = monthly
+    ? "Monthly | " + (expiry ? formatDate(expiry) : "No date") : getValidityDisplay(lead);
   document.querySelector("#feeEditPendingDueDate").value = dueDate ? formatDate(dueDate) : "-";
   document.querySelector("#feeEditInstallmentSummary").innerHTML = buildFeeEditInstallmentSummary(lead);
   document.querySelector("#feeEditPaymentDate").value = todayPlus(0);
   document.querySelector("#feeEditPaymentAmount").value = pending > 0 ? pending : "";
+  document.querySelector("#monthlyValidityField").classList.toggle("hidden", !monthly);
+  monthlyValidityInput.disabled = !monthly;
+  monthlyValidityInput.required = monthly;
+  monthlyValidityInput.dataset.manual = "";
+  monthlyValidityInput.value = "";
+  if (monthly) suggestMonthlyValidity(lead);
   document.querySelector("#feeEditPaymentMode").value = "Cash";
   document.querySelector("#feeEditTransactionId").value = "";
   toggleFeeEditTransactionField();
@@ -2707,7 +2740,7 @@ function buildFeeEditInstallmentSummary(lead) {
         .map(
           (item, index) => `
             <div class="fee-edit-row">
-              <span>Payment ${index + 1}</span>
+              <span>Payment ${index + 1}${item.validUntil ? " | Valid till " + formatDate(item.validUntil) : ""}</span>
               <strong>Rs ${getMoney(item.amount).toLocaleString("en-IN")}</strong>
               <span>${item.paymentDate ? formatDate(item.paymentDate) : "-"} | ${escapeHtml(item.paymentMode || "-")}${item.transactionId ? ` | ${escapeHtml(item.transactionId)}` : ""}</span>
             </div>
@@ -2750,14 +2783,21 @@ function saveFeeEditPayment(event) {
     return;
   }
 
+  const validUntil = isMonthlyFeeStudent(lead) ? monthlyValidityInput.value : "";
   if (isMonthlyFeeStudent(lead)) {
+    if (!validUntil || validUntil < paymentDate || validUntil < courseExpiry(lead)) {
+      return alert("Select a validity date on or after the payment date and current validity.");
+    }
     applyMonthlyPayment(lead, amount);
+    lead.validityDate = lead.idCardValidity = validUntil;
+    lead.monthlyValiditySelected = true;
   } else {
     lead.feeDeposit = String(getMoney(lead.feeDeposit) + amount);
     lead.pendingFee = calculatePendingFee(lead);
   }
   lead.feePayments = Array.isArray(lead.feePayments) ? lead.feePayments : [];
   lead.feePayments.push({
+    ...(validUntil ? {validUntil} : {}),
     amount: String(amount),
     paymentDate,
     paymentMode,
@@ -3049,6 +3089,7 @@ function getFeeReceiptRecords(lead) {
         key: `payment-${index}`,
         type: "payment",
         title: `Pending Fee Receipt ${index + 1}`,
+        validUntil: payment.validUntil,
         amount: getMoney(payment.amount),
         date: paymentDate,
         paymentMode: payment.paymentMode || "Cash",
@@ -3257,7 +3298,7 @@ async function exportReceipt(mode) {
   const filename = "Competition-Club-" + record.receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_") + ".pdf";
   let validUntil = "";
   if (mode === "whatsapp") {
-    const tillExam = lead.validityType === "tillExam" || (!lead.validityType && lead.validityLabel === "Till Exam");
+    const tillExam = !isMonthlyFeeStudent(lead) && (lead.validityType === "tillExam" || (!lead.validityType && lead.validityLabel === "Till Exam"));
     if (tillExam && !lead.enrolledDate) return alert("Add the admission date before sharing a Till Exam receipt link.");
     validUntil = tillExam ? addMonths(lead.enrolledDate.slice(0,10), 12) : courseExpiry(lead);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(validUntil))
@@ -3463,7 +3504,7 @@ function buildFeeReceiptHtml(lead, receiptRecord = null) {
   const paid = getMoney(record.amount);
   const totalPaid = isMonthlyFeeStudent(lead) ? cycleDeposit(lead) : getMoney(lead.feeDeposit);
   const pending = getPendingFee(lead);
-  const validityDisplay = getValidityDisplay(lead);
+  const validityDisplay = record.validUntil ? "Monthly | " + formatDate(record.validUntil) : getValidityDisplay(lead);
   const installments = Array.isArray(lead.pendingInstallments) ? lead.pendingInstallments.filter((item) => getMoney(item.amount) > 0 || item.date) : [];
   const installmentRows = record.type === "admission" && installments.length
     ? installments.map((item, index) => `
@@ -6363,6 +6404,7 @@ function activeStudent(l) {
 }
 
 function courseExpiry(l) {
+  if (isMonthlyFeeStudent(l) && l.monthlyValiditySelected && l.validityDate) return l.validityDate;
   if (l.validityType === "tillExam" && !l.validityDate) return "";
   let expiry = l.validityDate || l.idCardValidity || (l.enrolledDate && getValidityDateFromType(l.validityType,l.enrolledDate)) || "";
   if (isMonthlyFeeStudent(l) && l.enrolledDate) {

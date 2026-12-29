@@ -892,6 +892,10 @@
               Fee received now
               <input id="feeEditPaymentAmount" type="number" min="0" step="100" />
             </label>
+            <label class="hidden" id="monthlyValidityField">
+              New Validity Date
+              <input id="feeEditNewValidity" type="date" disabled />
+            </label>
             <label>
               Payment mode
               <select id="feeEditPaymentMode">
@@ -1604,6 +1608,6 @@
       </main>
     </template>
     <script src="cards.js?v=5"></script>
-    <script src="app.js?v=receipt11"></script>
+    <script src="app.js?v=receipt12"></script>
   </body>
 </html>
