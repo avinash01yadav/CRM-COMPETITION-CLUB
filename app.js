@@ -278,6 +278,8 @@ document.querySelector("#editFeeReceiptBtn").addEventListener("click", openFeeRe
 document.querySelector("#admissionBatchWhatsAppBtn").addEventListener("click", () => sendAdmissionBatchWhatsApp(elements.feeReceiptDialog.dataset.leadId));
 document.querySelector("#deleteFeeReceiptBtn").addEventListener("click", deleteCurrentFeeReceipt);
 document.querySelector("#printFeeReceiptBtn").addEventListener("click", printCurrentFeeReceipt);
+document.querySelector("#downloadReceipt").addEventListener("click", () => exportReceipt(false));
+document.querySelector("#shareReceipt").addEventListener("click", () => exportReceipt(true));
 document.querySelector("#closeFeeReceiptEditBtn").addEventListener("click", closeFeeReceiptEdit);
 document.querySelector("#cancelFeeReceiptEditBtn").addEventListener("click", closeFeeReceiptEdit);
 ["receiptEditTotalFee", "receiptEditDiscount", "receiptEditFeeDeposit"].forEach((id) => {
@@ -2917,6 +2919,9 @@ function openFeeReceipt(id, receiptKey = "") {
 function selectFeeReceiptRecord(lead, receiptKey) {
   const records = getFeeReceiptRecords(lead);
   const selected = records.find((record) => record.key === receiptKey) || records[0];
+  document.querySelector("#receiptSharing").hidden = !selected;
+  document.querySelector("#receiptStatus").textContent = "";
+  document.querySelector("#receiptRecipient").textContent = [lead.studentName, lead.phone || "No student phone"].join(" | ");
   ["editFeeReceiptBtn", "deleteFeeReceiptBtn", "printFeeReceiptBtn"].forEach((id) => {
     document.querySelector(`#${id}`).disabled = !selected;
   });
@@ -3094,6 +3099,117 @@ function saveFeeReceiptEdit(event) {
   render();
 }
 
+async function exportReceipt(share) {
+  const {leadId, receiptKey} = elements.feeReceiptDialog.dataset;
+  const lead = leads.find(item => item.id === leadId);
+  const record = lead && getFeeReceiptRecords(lead).find(item => item.key === receiptKey);
+  const status = document.querySelector("#receiptStatus");
+  if (!record) return alert("Receipt unavailable. Reopen the student record.");
+  const phone = normalizePhone(lead.phone);
+  if (share && !/^\d{10,15}$/.test(phone)) return alert("Check the student's phone number first.");
+  if (!window.jspdf) return alert("PDF library missing. Check assets/jspdf.js");
+  const filename = "Competition-Club-" + record.receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_") + ".pdf";
+  const pdf = receiptPdf(lead, record);
+  if (share) {
+    const file = new File([pdf.output("blob")], filename, {type:"application/pdf"});
+    try {
+      if (navigator.share && navigator.canShare?.({files:[file]})) {
+        if (!confirm("Choose WhatsApp, then select " + lead.studentName + " (+" + phone + ").\n" + record.title + " | Rs " + formatMoney(record.amount))) return;
+        await navigator.share({files:[file]});
+        return;
+      }
+    } catch (error) {
+      if (error.name === "AbortError") return;
+    }
+  }
+  pdf.save(filename);
+  status.textContent = "PDF download requested: " + filename;
+  if (!share) return;
+  status.textContent += ". Attach this file as a Document in WhatsApp.";
+  if (!confirm("Open WhatsApp for " + lead.studentName + " (+" + phone + ")?\nAttach " + filename + " as a Document before sending.")) return;
+  const message = "Dear " + lead.studentName + ", please find your Competition Club fee receipt " + record.receiptNo + " for Rs " + formatMoney(record.amount) + " dated " + formatDate(record.date) + ". Thank you.";
+  openWhatsApp("https://wa.me/" + phone + "?text=" + encodeURIComponent(message));
+}
+
+function receiptPdf(lead, record) {
+  // Reuse the print calculations; canvas preserves Hindi names on mobile.
+  const doc = new window.jspdf.jsPDF({unit:"pt", format:"a4"});
+  const source = document.createElement("template");
+  source.innerHTML = buildFeeReceiptHtml(lead, record);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1240;
+  canvas.height = 1754;
+  const ctx = canvas.getContext("2d");
+  const finish = () => doc.addImage(canvas.toDataURL("image/jpeg", .94), "JPEG", 0, 0, 595, 842);
+  let y;
+  function header() {
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#19386a";
+    ctx.font = "bold 44px Arial";
+    ctx.fillText("Competition Club", 60, 94);
+    ctx.fillText("FEE RECEIPT", 870, 94);
+    ctx.font = "25px Arial";
+    const address = source.content.querySelector("address").cloneNode(true);
+    address.querySelector("strong").remove();
+    address.querySelectorAll("br").forEach(br => br.replaceWith(" "));
+    ctx.fillText(address.textContent.replace(/\s+/g," ").trim(), 60, 142, 1120);
+    ctx.font = "bold 27px Arial";
+    ctx.fillText(source.content.querySelector(".receipt-title span").textContent, 60, 209, 1120);
+    y = 246;
+  }
+  function space(height) {
+    if (y + height <= 1680) return;
+    finish();
+    doc.addPage();
+    header();
+  }
+  header();
+  for (const table of source.content.querySelectorAll("table")) {
+    const widths = table.classList.contains("receipt-course-table") ? [100,300,230,200,290] : [278,282,278,282];
+    for (const row of table.rows) {
+      if (row.hasAttribute("data-private")) continue;
+      let column = 0;
+      const cells = Array.from(row.cells, cell => {
+        const width = widths.slice(column, column + cell.colSpan).reduce((a,b) => a+b);
+        column += cell.colSpan;
+        const label = cell.tagName === "TH" || (table.classList.contains("receipt-payment-table") && cell.cellIndex % 2 === 0);
+        const font = label ? "bold 23px Arial" : "24px Arial";
+        ctx.font = font;
+        const lines = [""];
+        for (const word of cell.textContent.trim().split(/\s+/)) {
+          if (ctx.measureText(lines.at(-1) + word).width > width - 22 && lines.at(-1)) lines.push("");
+          lines[lines.length-1] += word + " ";
+        }
+        return {width, label, font, lines};
+      });
+      const height = 24 + 34 * Math.max(...cells.map(c => c.lines.length));
+      space(height);
+      let x = 60;
+      for (const cell of cells) {
+        ctx.fillStyle = cell.label ? "#edf4fc" : "white";
+        ctx.fillRect(x,y,cell.width,height);
+        ctx.strokeStyle = "#9eb2c8";
+        ctx.strokeRect(x,y,cell.width,height);
+        ctx.fillStyle = "#152842";
+        ctx.font = cell.font;
+        cell.lines.forEach((line,i) => ctx.fillText(line.trim(), x+11, y+37+i*34, cell.width-22));
+        x += cell.width;
+      }
+      y += height;
+    }
+    y += 32;
+  }
+  space(148);
+  ctx.fillStyle = "#19386a";
+  ctx.font = "23px Arial";
+  ctx.fillText("Please check the payment details and report any discrepancy to reception.",60,y+30);
+  ctx.fillText("Student Sign",60,y+138);
+  ctx.fillText("Authorised Sign",990,y+138);
+  finish();
+  return doc;
+}
+
 function printCurrentFeeReceipt() {
   const lead = leads.find((item) => item.id === elements.feeReceiptDialog.dataset.leadId);
   if (!lead) return;
@@ -3168,7 +3284,7 @@ function buildFeeReceiptHtml(lead, receiptRecord = null) {
           <tr><th>Student Name</th><td>${escapeHtml(lead.studentName || "")}</td><th>Date</th><td>${formatDate(record.date)}</td></tr>
           <tr><th>Student ID</th><td>${escapeHtml(lead.studentId || "")}</td><th>Payment Mode</th><td>${escapeHtml(record.paymentMode || "Cash")}</td></tr>
           <tr><th>Contact No.</th><td>${escapeHtml(lead.phone || "")}</td><th>Transaction ID</th><td>${escapeHtml(record.transactionId || "")}</td></tr>
-          <tr><th>Aadhaar No.</th><td>${escapeHtml(lead.aadhaarNumber || "")}</td><th>Parent Phone</th><td>${escapeHtml(lead.parentPhone || "")}</td></tr>
+          <tr data-private><th>Aadhaar No.</th><td>${escapeHtml(lead.aadhaarNumber || "")}</td><th>Parent Phone</th><td>${escapeHtml(lead.parentPhone || "")}</td></tr>
           <tr><th>Course</th><td>${escapeHtml(lead.course || "")}</td><th>Validity</th><td>${escapeHtml(validityDisplay)}</td></tr>
         </tbody>
       </table>

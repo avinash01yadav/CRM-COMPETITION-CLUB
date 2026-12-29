@@ -1851,6 +1851,17 @@ dialog::backdrop {
   background: #fff;
 }
 
+#receiptSharing:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+#receiptRecipient { flex: 1 1 200px; overflow-wrap: anywhere; }
+#shareReceipt { background: #10734e; color: white; }
+#feeReceiptForm .dialog-actions > div { flex-wrap: wrap; }
+
 .fee-receipt-preview {
   max-height: min(72vh, 820px);
   overflow: auto;

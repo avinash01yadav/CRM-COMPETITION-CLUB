@@ -11,7 +11,7 @@
         location.replace("register.html?center=" + encodeURIComponent(route.get("center") || ""));
       }
     </script>
-    <link rel="stylesheet" href="styles.css?v=cards1" />
+    <link rel="stylesheet" href="styles.css?v=receipt3" />
   </head>
   <body class="landing-mode choosing-center">
     <main class="app-shell">
@@ -995,6 +995,12 @@
         </div>
         <div id="feeReceiptTabs" class="fee-receipt-tabs"></div>
         <div id="feeReceiptPreview" class="fee-receipt-preview"></div>
+        <div id="receiptSharing" hidden>
+          <strong id="receiptRecipient"></strong>
+          <button class="ghost-button" id="downloadReceipt" type="button">Download PDF</button>
+          <button class="primary-button" id="shareReceipt" type="button">WhatsApp PDF</button>
+        </div>
+        <p class="helper-text" id="receiptStatus" role="status"></p>
         <div class="dialog-actions">
           <span></span>
           <div>
@@ -1590,6 +1596,6 @@
       </main>
     </template>
     <script src="cards.js?v=5"></script>
-    <script src="app.js?v=cards2"></script>
+    <script src="app.js?v=receipt3"></script>
   </body>
 </html>
