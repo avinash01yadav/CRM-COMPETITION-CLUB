@@ -281,6 +281,48 @@ document.querySelector("#printFeeReceiptBtn").addEventListener("click", printCur
 document.querySelector("#downloadReceipt").addEventListener("click", () => exportReceipt("download"));
 document.querySelector("#shareReceipt").addEventListener("click", () => exportReceipt("share"));
 document.querySelector("#feeSlipWhatsAppBtn").addEventListener("click", () => exportReceipt("whatsapp"));
+const stampKey = prefix + "competitionClubReceiptStamp";
+const stampButton = document.querySelector("#stampButton");
+const stampFile = document.querySelector("#stampFile");
+function receiptStamp() {
+  const src = localStorage.getItem(stampKey);
+  return src?.startsWith("data:image/png;base64,") ? src : "";
+}
+function refreshStamp() {
+  const lead = leads.find(item => item.id === elements.feeReceiptDialog.dataset.leadId);
+  if (lead) selectFeeReceiptRecord(lead, elements.feeReceiptDialog.dataset.receiptKey);
+}
+stampButton.onclick = () => {
+  if (currentUser?.role !== "admin") return;
+  if (!receiptStamp()) return stampFile.click();
+  if (confirm("Remove the receipt stamp for this center on this browser?")) {
+    localStorage.removeItem(stampKey);
+    refreshStamp();
+  }
+};
+stampFile.onchange = async () => {
+  const file = stampFile.files[0];
+  stampFile.value = "";
+  if (!file || currentUser?.role !== "admin") return;
+  if (file.type !== "image/png") return alert("Select a PNG stamp.");
+  const stamp = new Image();
+  stamp.src = URL.createObjectURL(file);
+  try {
+    await stamp.decode();
+    if (!confirm("Apply this signature to all receipts for this center on this browser?")) return;
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 480 / Math.max(stamp.width, stamp.height));
+    canvas.width = Math.max(1, Math.round(stamp.width * scale));
+    canvas.height = Math.max(1, Math.round(stamp.height * scale));
+    canvas.getContext("2d").drawImage(stamp, 0, 0, canvas.width, canvas.height);
+    localStorage.setItem(stampKey, canvas.toDataURL());
+    refreshStamp();
+  } catch {
+    alert("Could not save the stamp. Check the PNG and browser storage.");
+  } finally {
+    URL.revokeObjectURL(stamp.src);
+  }
+};
 document.querySelector("#closeFeeReceiptEditBtn").addEventListener("click", closeFeeReceiptEdit);
 document.querySelector("#cancelFeeReceiptEditBtn").addEventListener("click", closeFeeReceiptEdit);
 ["receiptEditTotalFee", "receiptEditDiscount", "receiptEditFeeDeposit"].forEach((id) => {
@@ -2921,6 +2963,8 @@ function selectFeeReceiptRecord(lead, receiptKey) {
   const records = getFeeReceiptRecords(lead);
   const selected = records.find((record) => record.key === receiptKey) || records[0];
   document.querySelector("#receiptSharing").hidden = !selected;
+  stampButton.hidden = currentUser?.role !== "admin";
+  stampButton.textContent = receiptStamp() ? "Remove Admin Stamp" : "Add Admin Stamp";
   document.querySelector("#receiptStatus").textContent = "";
   document.querySelector("#receiptRecipient").textContent = [lead.studentName, lead.phone || "No student phone"].join(" | ");
   ["editFeeReceiptBtn", "deleteFeeReceiptBtn", "printFeeReceiptBtn", "feeSlipWhatsAppBtn"].forEach((id) => {
@@ -3139,7 +3183,9 @@ async function exportReceipt(mode) {
   if (mode !== "download" && !/^\d{10,15}$/.test(phone)) return alert("Check the student's phone number first.");
   if (!window.jspdf) return alert("PDF library missing. Check assets/jspdf.js");
   const filename = "Competition-Club-" + record.receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_") + ".pdf";
-  const pdf = receiptPdf(lead, record);
+  const stamp = elements.feeReceiptPreview.querySelector(".admin-stamp");
+  if (stamp && !stamp.naturalWidth) return alert("Stamp still loading. Please retry.");
+  const pdf = receiptPdf(lead, record, stamp);
   if (mode === "share") {
     const file = new File([pdf.output("blob")], filename, {type:"application/pdf"});
     try {
@@ -3162,32 +3208,67 @@ async function exportReceipt(mode) {
   openWhatsApp("https://wa.me/" + phone + "?text=" + encodeURIComponent(message));
 }
 
-function receiptPdf(lead, record) {
+function receiptPdf(lead, record, stamp) {
   // Reuse the print calculations; canvas preserves Hindi names on mobile.
   const doc = new window.jspdf.jsPDF({unit:"pt", format:"a4"});
   const source = document.createElement("template");
   source.innerHTML = buildFeeReceiptHtml(lead, record);
   const canvas = document.createElement("canvas");
-  canvas.width = 1240;
-  canvas.height = 1754;
+  canvas.width = 1860;
+  canvas.height = 2631;
   const ctx = canvas.getContext("2d");
-  const finish = () => doc.addImage(canvas.toDataURL("image/jpeg", .94), "JPEG", 0, 0, 595, 842);
+  ctx.scale(1.5, 1.5);
+  const logo = elements.feeReceiptPreview.querySelector("img");
+  const ink = "#172e50";
+  function finish() {
+    ctx.save();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(38, 42, 1164, y - 42);
+    ctx.translate(620, (y + 265) / 2);
+    ctx.rotate(-Math.PI / 6);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(30,58,100,0.065)";
+    ctx.font = "bold 94px Arial";
+    ctx.fillText("COMPETITION CLUB", 0, 0);
+    ctx.restore();
+    doc.addImage(canvas.toDataURL("image/jpeg", .94), "JPEG", 0, 0, 595, 842);
+  }
   let y;
   function header() {
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#19386a";
-    ctx.font = "bold 44px Arial";
-    ctx.fillText("Competition Club", 60, 94);
-    ctx.fillText("FEE RECEIPT", 870, 94);
-    ctx.font = "25px Arial";
-    const address = source.content.querySelector("address").cloneNode(true);
-    address.querySelector("strong").remove();
-    address.querySelectorAll("br").forEach(br => br.replaceWith(" "));
-    ctx.fillText(address.textContent.replace(/\s+/g," ").trim(), 60, 142, 1120);
-    ctx.font = "bold 27px Arial";
-    ctx.fillText(source.content.querySelector(".receipt-title span").textContent, 60, 209, 1120);
-    y = 246;
+    ctx.save();
+    ctx.fillStyle = ink;
+    ctx.fillRect(38,42,1164,9);
+    ctx.fillStyle = "#c62538";
+    ctx.fillRect(38,42,190,9);
+    if (logo?.naturalWidth && location.protocol !== "file:") {
+      ctx.drawImage(logo, 65, 70, 150, 150);
+    } else {
+      ctx.font = "bold 32px Arial";
+      ctx.fillText("Competition", 64, 141, 175);
+      ctx.fillStyle = ink;
+      ctx.fillText("Club", 64, 179);
+    }
+    ctx.fillStyle = ink;
+    ctx.textAlign = "center";
+    ctx.font = "bold 42px Arial";
+    ctx.fillText("FEE RECEIPT", 540, 120);
+    ctx.font = "bold 23px Arial";
+    ctx.fillText(record.title, 540, 158, 550);
+    ctx.font = "21px Arial";
+    ctx.fillText("Receipt No: " + record.receiptNo, 540, 192, 550);
+    ctx.textAlign = "left";
+    const address = source.content.querySelector("address");
+    const lines = Array.from(address.childNodes, node => node.textContent.trim()).filter(Boolean);
+    lines.forEach((line, i) => {
+      ctx.font = i ? "19px Arial" : "bold 21px Arial";
+      ctx.fillText(line, 840, 152 + (i - (lines.length-1)/2)*26, 330);
+    });
+    ctx.fillRect(60,239,1120,2);
+    ctx.restore();
+    y = 265;
   }
   function space(height) {
     if (y + height <= 1680) return;
@@ -3205,7 +3286,7 @@ function receiptPdf(lead, record) {
         const width = widths.slice(column, column + cell.colSpan).reduce((a,b) => a+b);
         column += cell.colSpan;
         const label = cell.tagName === "TH" || (table.classList.contains("receipt-payment-table") && cell.cellIndex % 2 === 0);
-        const font = label ? "bold 23px Arial" : "24px Arial";
+        const font = label ? "bold 19px Arial" : "20px Arial";
         ctx.font = font;
         const lines = [""];
         for (const word of cell.textContent.trim().split(/\s+/)) {
@@ -3214,29 +3295,44 @@ function receiptPdf(lead, record) {
         }
         return {width, label, font, lines};
       });
-      const height = 24 + 34 * Math.max(...cells.map(c => c.lines.length));
+      const height = 16 + 27 * Math.max(...cells.map(c => c.lines.length));
       space(height);
       let x = 60;
       for (const cell of cells) {
-        ctx.fillStyle = cell.label ? "#edf4fc" : "white";
+        const heading = row.parentElement.tagName === "THEAD" || cells.length === 1;
+        ctx.fillStyle = heading ? ink : cell.label ? "#f1f5fa" : "white";
         ctx.fillRect(x,y,cell.width,height);
-        ctx.strokeStyle = "#9eb2c8";
+        ctx.strokeStyle = "#53657b";
         ctx.strokeRect(x,y,cell.width,height);
-        ctx.fillStyle = "#152842";
+        ctx.fillStyle = heading ? "white" : "#142337";
         ctx.font = cell.font;
-        cell.lines.forEach((line,i) => ctx.fillText(line.trim(), x+11, y+37+i*34, cell.width-22));
+        cell.lines.forEach((line,i) => ctx.fillText(line.trim(), x+11, y+height/2+7+(i-(cell.lines.length-1)/2)*27, cell.width-22));
         x += cell.width;
       }
       y += height;
     }
-    y += 32;
+    y += 25;
   }
-  space(148);
-  ctx.fillStyle = "#19386a";
-  ctx.font = "23px Arial";
-  ctx.fillText("Please check the payment details and report any discrepancy to reception.",60,y+30);
-  ctx.fillText("Student Sign",60,y+138);
-  ctx.fillText("Authorised Sign",990,y+138);
+  const footerHeight = stamp ? 310 : 178;
+  space(footerHeight);
+  ctx.fillStyle = ink;
+  ctx.font = "19px Arial";
+  ctx.fillText("Note: Please check the student and payment details. Report any discrepancy to reception.",60,y+22);
+  ctx.font = "bold 19px Arial";
+  const baseline = y + footerHeight - 34;
+  ctx.fillRect(60,baseline-29,210,1.5);
+  ctx.fillRect(970,baseline-29,210,1.5);
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.fillText("Student Signature",165,baseline);
+  ctx.fillText("Admin Signature",1075,baseline);
+  ctx.restore();
+  if (stamp) {
+    const scale = 192 / Math.max(stamp.naturalWidth, stamp.naturalHeight);
+    const w = stamp.naturalWidth * scale, h = stamp.naturalHeight * scale;
+    ctx.drawImage(stamp,1075-w/2,baseline-39-h,w,h);
+  }
+  y += footerHeight;
   finish();
   return doc;
 }
@@ -3349,9 +3445,12 @@ function buildFeeReceiptHtml(lead, receiptRecord = null) {
       </table>
 
       <p class="receipt-note"><strong>Note:</strong> Please check name, contact number, course name, fee amount and due date properly. In case of any issue, get it rectified immediately.</p>
-      <div class="receipt-signatures">
-        <span>Student Sign</span>
-        <span>Authorised Sign</span>
+      <div class="receipt-signatures" style="align-items:flex-end;break-inside:avoid;text-align:center;font-weight:bold">
+        <span style="width:145px;max-width:48%;border-top:1px solid;padding-top:6px">Student Signature</span>
+        <div style="width:145px;max-width:48%">
+          ${receiptStamp() ? `<img class="admin-stamp" src="${escapeHtml(receiptStamp())}" alt="Admin stamp" style="display:block;margin:0 auto 6px;width:125px;max-width:100%;height:125px;object-fit:contain">` : ""}
+          <span style="display:block;border-top:1px solid;padding-top:6px">Admin Signature</span>
+        </div>
       </div>
     </article>
   `;
