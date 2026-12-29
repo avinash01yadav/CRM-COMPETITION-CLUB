@@ -2668,8 +2668,8 @@ function suggestMonthlyValidity(lead) {
   const projected = {...lead};
   const amount = getMoney(document.querySelector("#feeEditPaymentAmount").value);
   applyMonthlyPayment(projected, amount);
-  const {start, cursor} = monthlyState(projected);
-  const covered = cursor ? addMonths(start, cursor) : "";
+  const monthsPaid = projected.monthlyCursor - monthlyState(lead).cursor;
+  const covered = paymentDate && monthsPaid > 0 ? addMonths(paymentDate, monthsPaid) : "";
   const suggested = covered > current ? covered : current;
   monthlyValidityInput.value = suggested >= monthlyValidityInput.min ? suggested : "";
 }
@@ -3196,6 +3196,7 @@ function saveFeeReceiptEdit(event) {
   lead.followupDate = lead.pendingFeeDate || lead.followupDate || "";
   lead.paymentMode = paymentMode;
   lead.transactionId = paymentMode === "Online" ? document.querySelector("#receiptEditTransactionId").value.trim() : document.querySelector("#receiptEditTransactionId").value.trim();
+  if (isMonthlyFeeStudent(lead) && validityDate && validityDate !== lead.validityDate) lead.monthlyValiditySelected = true;
   lead.validityDate = validityDate;
   lead.idCardValidity = validityDate || lead.idCardValidity || "";
   if (lead.validityLabel && validityDate) lead.validityLabel = "";
