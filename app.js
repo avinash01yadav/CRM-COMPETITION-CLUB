@@ -115,6 +115,7 @@ let accessUsers = loadAccessUsers();
 let currentUser = loadCurrentUser();
 let activeFilter = "all";
 let activeFeeFilter = "dateWise";
+let renewalFilter = "all";
 let activeDesk = "admission";
 const monitor = document.querySelector("#monitor");
 const monDate = document.querySelector("#monDate");
@@ -570,6 +571,14 @@ document.querySelectorAll("[data-fee-filter]").forEach((button) => {
     document.querySelectorAll("[data-fee-filter]").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
     activeFeeFilter = button.dataset.feeFilter;
+    renewalFilter = "all";
+    renderFeeFollowup();
+  });
+});
+
+document.querySelectorAll("[data-renewal]").forEach(button => {
+  button.addEventListener("click", () => {
+    renewalFilter = button.dataset.renewal;
     renderFeeFollowup();
   });
 });
@@ -1289,9 +1298,28 @@ function renderFeeFollowup() {
   elements.feeSummaryText.textContent = enrolled.length
     ? `${pending.length} pending | ${overdue.length} overdue | ${dueSoon.length} due in 2 days | ${monthly.length} monthly | Rs ${pendingTotal.toLocaleString("en-IN")} pending`
     : "No pending fee students";
-  if (activeFeeFilter === "monthly") elements.feeSummaryText.textContent = monthly.length + " monthly students";
+  const filters = document.querySelector("#monthlyFilters");
+  filters.classList.toggle("hidden",activeFeeFilter !== "monthly");
+  if (activeFeeFilter === "monthly") {
+    const counts = {all:monthly.length, expired:0, soon:0};
+    for (const lead of monthly) {
+      const state = renewalState(lead);
+      if (state) counts[state]++;
+    }
+    filters.querySelectorAll("[data-renewal]").forEach(button => {
+      const state = button.dataset.renewal;
+      button.classList.toggle("active",renewalFilter === state);
+      button.setAttribute("aria-pressed",String(renewalFilter === state));
+      button.querySelector("span").textContent = counts[state];
+    });
+    elements.feeSummaryText.textContent = monthly.length + " monthly students";
+  }
   renderAdmissionSideSummary(enrolled, visible);
 
+  if (activeFeeFilter === "monthly" && !visible.length) {
+    elements.feeList.innerHTML = '<div class="empty-state">No matching monthly students</div>';
+    return;
+  }
   if (!enrolled.length) {
     elements.feeList.innerHTML = `<div class="empty-state">No pending fee students. Full paid students are in Student Desk.</div>`;
     return;
@@ -1303,6 +1331,9 @@ function renderFeeFollowup() {
   }
 
   elements.feeList.innerHTML = renderAdmissionGroups(visible);
+  elements.feeList.querySelectorAll("[data-renewal-reminder]").forEach(button => {
+    button.addEventListener("click", () => sendRenewalReminder(button.dataset.renewalReminder));
+  });
   document.querySelectorAll("[data-fee-reminder]").forEach((button) => {
     button.addEventListener("click", () => sendFeeReminderWhatsApp(button.dataset.feeReminder));
   });
@@ -1324,7 +1355,8 @@ function renderFeeFollowup() {
 }
 
 function getVisibleAdmissionLeads(enrolled) {
-  if (activeFeeFilter === "monthly") return enrolled.filter((lead) => isMonthlyFeeStudent(lead));
+  if (activeFeeFilter === "monthly") return enrolled.filter(lead => isMonthlyFeeStudent(lead) &&
+    (renewalFilter === "all" || renewalState(lead) === renewalFilter));
   if (activeFeeFilter === "overdue") return enrolled.filter((lead) => isFeeOverdue(lead));
   if (activeFeeFilter === "dueSoon") return enrolled.filter((lead) => isFeeDueSoon(lead));
   if (activeFeeFilter === "monthWise") {
@@ -1338,18 +1370,19 @@ function getVisibleAdmissionLeads(enrolled) {
 }
 
 function renderAdmissionGroups(items) {
+  const renewalView = activeFeeFilter === "monthly" && renewalFilter !== "all";
   const groups = new Map();
   items.forEach((lead) => {
-    const key = activeFeeFilter === "monthly" ? "Monthly Fee Students" : activeFeeFilter === "overdue" ? "Pending Fees" : getAdmissionDate(lead);
+    const key = renewalView ? courseExpiry(lead) : activeFeeFilter === "monthly" ? "Monthly Fee Students" : activeFeeFilter === "overdue" ? "Pending Fees" : getAdmissionDate(lead);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(lead);
   });
   return [...groups.entries()]
-    .sort(([left], [right]) => right.localeCompare(left))
+    .sort(([left], [right]) => renewalView && renewalFilter === "soon" ? left.localeCompare(right) : right.localeCompare(left))
     .map(([key, groupItems]) => `
       <section class="admission-date-group">
         <div class="admission-date-head">
-          <h3>${activeFeeFilter === "monthly" || activeFeeFilter === "overdue" ? key : formatDate(key)}</h3>
+          <h3>${renewalView ? monthlyExpiryLabel(groupItems[0]) : activeFeeFilter === "monthly" || activeFeeFilter === "overdue" ? key : formatDate(key)}</h3>
           <span>${groupItems.length} student${groupItems.length === 1 ? "" : "s"}${groupItems.every(isMonthlyFeeStudent) ? "" : " | Rs " + formatMoney(groupItems.reduce((total, lead) => total + getPendingFee(lead), 0)) + " pending"}</span>
         </div>
         ${groupItems.sort((a, b) => (getFeeDueDate(a) || "").localeCompare(getFeeDueDate(b) || "") || a.studentName.localeCompare(b.studentName)).map(renderFeeCard).join("")}
@@ -1365,13 +1398,9 @@ function renderAdmissionSideSummary(enrolled, visible) {
   const month = elements.admissionMonthFilter.value || todayPlus(0).slice(0, 7);
   const monthCount = enrolled.filter((lead) => getAdmissionDate(lead).startsWith(month)).length;
   if (activeFeeFilter === "monthly") {
-    const expired = monthly.filter(lead => {
-      const date = courseExpiry(lead);
-      return date && date < todayPlus(0);
-    });
     elements.admissionSideSummary.innerHTML = `
       <div><span>Monthly students</span><strong>${monthly.length}</strong></div>
-      <div><span>Validity expired</span><strong>${expired.length}</strong></div>`;
+      <div><span>Visible students</span><strong>${visible.length}</strong></div>`;
     return;
   }
   elements.admissionSideSummary.innerHTML = `
@@ -2673,6 +2702,7 @@ function renderFeeCard(lead) {
       </div>
       <div class="card-actions">
         ${pendingFee > 0 ? `<button class="small-button whatsapp-button" data-fee-reminder="${lead.id}" type="button">Fee Reminder</button>` : ""}
+        ${renewalState(lead) ? `<button class="small-button whatsapp-button" data-renewal-reminder="${escapeHtml(lead.id)}" type="button">WhatsApp Renewal Reminder</button>` : ""}
         ${needsFeeSchedule ? `<button class="small-button" data-fee-schedule="${lead.id}" type="button">Schedule Payment</button>` : ""}
         <button class="small-button" data-fee-receipt="${lead.id}" type="button">Receipt</button>
         <button class="small-button" data-fee-edit="${lead.id}" type="button">${isMonthlyFeeStudent(lead) ? "Renew Monthly Fee" : "Edit Fee"}</button>
@@ -2755,9 +2785,20 @@ function closeEnrollmentForm() {
   elements.enrollmentDialog.close();
 }
 
+function renewalState(lead) {
+  if (!isMonthlyFeeStudent(lead) || !activeStudent(lead) || lead.deleted || lead.status !== "enrolled") return "";
+  const expiry = courseExpiry(lead);
+  if (!expiry) return "";
+  if (expiry < todayPlus(0)) return "expired";
+  return expiry <= todayPlus(2) ? "soon" : "";
+}
+
 function monthlyExpiryLabel(lead) {
   const expiry = courseExpiry(lead);
   if (!expiry) return "Validity not set";
+  if (expiry === todayPlus(0)) return "Expires today: " + formatDate(expiry);
+  if (expiry === todayPlus(1)) return "Expires tomorrow: " + formatDate(expiry);
+  if (expiry === todayPlus(2)) return "Expires in 2 days: " + formatDate(expiry);
   return (expiry < todayPlus(0) ? "Expired: " : "Valid till: ") + formatDate(expiry);
 }
 
@@ -5150,6 +5191,30 @@ function buildMultiDemoMessage(lead) {
     "",
     "Please reply on WhatsApp if you need any help."
   ].join("\n");
+}
+
+function sendRenewalReminder(id) {
+  const lead = leads.find(item => item.id === id);
+  const state = lead && renewalState(lead);
+  if (!state) return renderFeeFollowup();
+  const phone = normalizePhone(lead.phone);
+  if (!/^\d{10,15}$/.test(phone)) return alert("Check the student's WhatsApp number first.");
+  const date = courseExpiry(lead);
+  const timing = state === "expired" ? "expired on " + formatDate(date)
+    : date === todayPlus(0) ? "expires today (" + formatDate(date) + ")" : "expires on " + formatDate(date);
+  const message = [
+    "*Competition Club | " + (isKapoorthala ? "Kapoorthala" : "Alambagh") + ", Lucknow*",
+    "*Monthly Renewal Reminder*", "",
+    "Dear " + (lead.studentName || "Student") + ",",
+    "Your monthly admission" + (lead.course ? " for " + lead.course : "") + " " + timing + ".",
+    ...(monthlyRate(lead) ? ["Monthly renewal fee: Rs " + formatMoney(monthlyRate(lead))] : []),
+    "",
+    state === "expired" ? "Please contact reception to renew and resume your classes."
+      : "Please renew at reception to continue your classes without a break.",
+    "If you have already renewed, please ignore this message.",
+    "Thank you!"
+  ].join("\n");
+  openWhatsApp("https://wa.me/" + phone + "?text=" + encodeURIComponent(message));
 }
 
 function sendFeeReminderWhatsApp(id) {

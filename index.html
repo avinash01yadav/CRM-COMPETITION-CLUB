@@ -318,7 +318,14 @@
             </div>
             <div id="admissionSideSummary" class="admission-side-summary"></div>
           </aside>
-          <div class="fee-list" id="feeList"></div>
+          <div style="min-width:0">
+            <div id="monthlyFilters" class="fee-tabs hidden" role="group" aria-label="Monthly validity" style="justify-content:flex-start;margin-bottom:12px">
+              <button class="filter active" type="button" data-renewal="all">All (<span>0</span>)</button>
+              <button class="filter" type="button" data-renewal="expired">Expired (<span>0</span>)</button>
+              <button class="filter" type="button" data-renewal="soon">Today + Next 2 Days (<span>0</span>)</button>
+            </div>
+            <div class="fee-list" id="feeList"></div>
+          </div>
         </div>
       </section>
 
@@ -1615,6 +1622,6 @@
       </main>
     </template>
     <script src="cards.js?v=5"></script>
-    <script src="app.js?v=receipt15"></script>
+    <script src="app.js?v=receipt16"></script>
   </body>
 </html>
