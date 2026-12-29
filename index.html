@@ -885,12 +885,12 @@
           </div>
           <div class="form-grid">
             <label>
-              Pending fee payment date
+              <span id="paymentDateLabel">Pending fee payment date</span>
               <input id="feeEditPaymentDate" type="date" required />
             </label>
             <label>
               Fee received now
-              <input id="feeEditPaymentAmount" type="number" min="0" step="100" />
+              <input id="feeEditPaymentAmount" type="number" min="0" step="0.01" required />
             </label>
             <label class="hidden" id="monthlyValidityField">
               New Validity Date
@@ -1615,6 +1615,6 @@
       </main>
     </template>
     <script src="cards.js?v=5"></script>
-    <script src="app.js?v=receipt14"></script>
+    <script src="app.js?v=receipt15"></script>
   </body>
 </html>
