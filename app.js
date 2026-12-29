@@ -284,8 +284,84 @@ document.querySelector("#feeSlipWhatsAppBtn").addEventListener("click", () => ex
 const receiptSetup = document.querySelector("#receiptLinkSetup");
 const receiptCode = document.querySelector("#receiptCode");
 const retryChat = document.querySelector("#retryReceiptChat");
+const rememberReceipt = document.querySelector("#rememberReceiptCode");
+const forgetReceiptRow = document.querySelector("#forgetReceiptRow");
 let shareCode = "";
+let savedReceiptCode = "";
 let receiptVersion = 0;
+function receiptCodeKey() {
+  return currentUser?.loginId ? JSON.stringify([supabaseConfig.url,center,currentUser.loginId]) : "";
+}
+
+// Store a non-exportable browser key with the encrypted code, never in synced CRM data.
+async function receiptVault(id, action, value) {
+  if (!id) return;
+  let entry;
+  if (action === "save") {
+    const key = await crypto.subtle.generateKey({name:"AES-GCM", length:256}, false, ["encrypt","decrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));
+    entry = {key,iv,data};
+  }
+  const stored = await new Promise((resolve,reject) => {
+    const request = indexedDB.open("CompetitionClubReceiptCodes",1);
+    request.onupgradeneeded = () => request.result.createObjectStore("codes");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction("codes",action === "read" ? "readonly" : "readwrite");
+      const store = tx.objectStore("codes");
+      const op = action === "save" ? store.put(entry,id) : action === "remove" ? store.delete(id) : store.get(id);
+      tx.oncomplete = () => resolve(op.result);
+      tx.onabort = () => reject(tx.error);
+      db.close();
+    };
+  });
+  if (action === "read" && stored) {
+    const data = await crypto.subtle.decrypt({name:"AES-GCM",iv:stored.iv},stored.key,stored.data);
+    return new TextDecoder().decode(data);
+  }
+}
+
+async function restoreReceiptCode(version) {
+  savedReceiptCode = "";
+  const key = receiptCodeKey();
+  rememberReceipt.disabled = !key;
+  forgetReceiptRow.hidden = true;
+  if (!key) return;
+  const button = document.querySelector("#feeSlipWhatsAppBtn");
+  button.disabled = true;
+  try {
+    const saved = await receiptVault(key,"read");
+    if (version !== receiptVersion) return;
+    savedReceiptCode = saved || "";
+    forgetReceiptRow.hidden = !saved;
+  } catch {
+    if (version === receiptVersion) rememberReceipt.disabled = true;
+  } finally {
+    if (version === receiptVersion) button.disabled = false;
+  }
+}
+
+document.querySelector("#forgetReceiptCode").onclick = async () => {
+  if (!confirm("Forget this center's Receipt Share Code for your login on this device?")) return;
+  resetReceiptLink();
+  shareCode = "";
+  savedReceiptCode = "";
+  const version = receiptVersion;
+  const button = document.querySelector("#feeSlipWhatsAppBtn");
+  button.disabled = true;
+  try {
+    await receiptVault(receiptCodeKey(),"remove");
+    if (version !== receiptVersion) return;
+    forgetReceiptRow.hidden = true;
+    document.querySelector("#receiptStatus").textContent = "Saved receipt code removed.";
+  } catch {
+    alert("Could not remove the saved code. Check browser storage.");
+  } finally {
+    if (version === receiptVersion) button.disabled = false;
+  }
+};
 document.querySelector("#prepareReceipt").onclick = () => exportReceipt("whatsapp");
 receiptCode.onkeydown = event => {
   if (event.key === "Enter") {
@@ -298,6 +374,7 @@ function resetReceiptLink() {
   receiptSetup.hidden = retryChat.hidden = true;
   retryChat.removeAttribute("href");
   receiptCode.value = "";
+  rememberReceipt.checked = false;
 }
 elements.feeReceiptDialog.addEventListener("close", resetReceiptLink);
 const stampKey = prefix + "competitionClubReceiptStamp";
@@ -968,6 +1045,7 @@ function loginUser(event) {
   }
 
   currentUser = user;
+  shareCode = "";
   localStorage.setItem(currentUserStorageKey, user.loginId);
   closeLogin();
   switchDesk(desk);
@@ -979,6 +1057,7 @@ function closeLogin() {
 
 function logoutUser() {
   shareCode = "";
+  savedReceiptCode = "";
   resetReceiptLink();
   currentUser = null;
   localStorage.removeItem(currentUserStorageKey);
@@ -3039,6 +3118,7 @@ function selectFeeReceiptRecord(lead, receiptKey) {
     return;
   }
   elements.feeReceiptDialog.dataset.receiptKey = selected.key;
+  restoreReceiptCode(receiptVersion);
   elements.feeReceiptTabs.innerHTML = records.map((record) => `
     <button class="fee-receipt-tab ${record.key === selected.key ? "active" : ""}" data-receipt-key="${record.key}" type="button">
       <strong>${escapeHtml(record.title)}</strong>
@@ -3238,12 +3318,28 @@ function feeSlipMessage(lead, record, validUntil) {
 
 async function shareReceiptLink(pdf, message, phone, status, validUntil) {
   const button = document.querySelector("#feeSlipWhatsAppBtn");
-  const code = shareCode || receiptCode.value.trim();
+  const usingSaved = Boolean(savedReceiptCode);
+  const code = savedReceiptCode || shareCode || receiptCode.value.trim();
+  const vaultKey = receiptCodeKey();
+  const remember = rememberReceipt.checked && !rememberReceipt.disabled && vaultKey;
   resetReceiptLink();
   const version = receiptVersion;
   button.disabled = true;
   status.textContent = "Creating private PDF link...";
   try {
+    if (usingSaved) {
+      const latest = await receiptVault(vaultKey,"read");
+      if (version !== receiptVersion) return;
+      if (latest !== code) {
+        shareCode = "";
+        savedReceiptCode = "";
+        forgetReceiptRow.hidden = true;
+        receiptSetup.hidden = false;
+        status.textContent = "Saved code changed. Enter the receipt code again.";
+        receiptCode.focus();
+        return;
+      }
+    }
     // Only the ciphertext goes to Supabase. The key stays in the URL fragment.
     const key = await crypto.subtle.generateKey({name:"AES-GCM",length:256}, true, ["encrypt"]);
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -3262,13 +3358,27 @@ async function shareReceiptLink(pdf, message, phone, status, validUntil) {
     if (version !== receiptVersion) return;
     if (error) throw error;
     if (!/^[a-f0-9-]{36}$/i.test(data)) throw Error("Invalid receipt link");
-    shareCode = code;
+    shareCode = usingSaved ? "" : code;
+    let saveWarning = "";
+    if (remember) {
+      try {
+        await receiptVault(vaultKey,"save",code);
+        if (version !== receiptVersion) return;
+        savedReceiptCode = code;
+        shareCode = "";
+        forgetReceiptRow.hidden = false;
+      } catch {
+        saveWarning = " Code not saved on this device.";
+      }
+      if (version !== receiptVersion) return;
+    }
     const link = new URL("receipt.html", location.href);
     link.hash = data + "." + k;
     const text = message + "\n" + link.href + "\n\nPlease keep this link private.\nThank you!";
     retryChat.href = toWhatsAppAppUrl("https://wa.me/" + phone + "?text=" + encodeURIComponent(text));
     retryChat.hidden = false;
     status.textContent = "PDF link ready for +" + phone + " through " + formatDate(validUntil) + " IST. Anyone with this link can download the receipt.";
+    status.textContent += saveWarning;
     retryChat.click();
   } catch (error) {
     if (version !== receiptVersion) return;
@@ -3276,6 +3386,12 @@ async function shareReceiptLink(pdf, message, phone, status, validUntil) {
       status.textContent = "Check the course validity date before sharing.";
     } else if (["42501","22P02"].includes(error.code)) {
       shareCode = "";
+      savedReceiptCode = "";
+      if (!forgetReceiptRow.hidden) {
+        await receiptVault(vaultKey,"remove").catch(() => {});
+        if (version !== receiptVersion) return;
+        forgetReceiptRow.hidden = true;
+      }
       receiptSetup.hidden = false;
       status.textContent = "Check this center's Receipt Share Code.";
       receiptCode.focus();
@@ -3308,7 +3424,7 @@ async function exportReceipt(mode) {
       return alert("Receipt link validity has expired. Use Download PDF or WhatsApp PDF to share the file directly.");
     if (!supabaseClient || location.protocol !== "https:" || !window.crypto?.subtle)
       return alert("Open the live HTTPS website with Supabase connected to share a receipt link.");
-    if (!shareCode && !receiptCode.value.trim()) {
+    if (!savedReceiptCode && !shareCode && !receiptCode.value.trim()) {
       receiptSetup.hidden = false;
       status.textContent = "Enter the " + (isKapoorthala ? "Kapoorthala" : "Alambagh") + " Receipt Share Code for this session.";
       receiptCode.focus();

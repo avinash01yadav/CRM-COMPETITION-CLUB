@@ -1009,9 +1009,16 @@
         <p class="helper-text" id="receiptStatus" role="status"></p>
         <div id="receiptLinkSetup" hidden>
           <label>Receipt Share Code <input id="receiptCode" type="password" autocomplete="off" placeholder="Center code from receipt-links.sql"></label>
+          <label style="display:flex;align-items:center;gap:8px;margin:12px 0">
+            <input type="checkbox" id="rememberReceiptCode" autocomplete="off" style="width:18px;height:18px;flex:none">
+            Remember Receipt Code on this trusted device
+          </label>
           <button type="button" class="primary-button" id="prepareReceipt">Create Link &amp; Open WhatsApp</button>
         </div>
         <a id="retryReceiptChat" hidden>Open WhatsApp again</a>
+        <div id="forgetReceiptRow" hidden>
+          <button type="button" class="ghost-button" id="forgetReceiptCode">Forget Receipt Code</button>
+        </div>
         <div class="dialog-actions">
           <span></span>
           <div>
@@ -1608,6 +1615,6 @@
       </main>
     </template>
     <script src="cards.js?v=5"></script>
-    <script src="app.js?v=receipt13"></script>
+    <script src="app.js?v=receipt14"></script>
   </body>
 </html>
