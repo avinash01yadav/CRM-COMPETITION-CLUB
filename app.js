@@ -281,6 +281,25 @@ document.querySelector("#printFeeReceiptBtn").addEventListener("click", printCur
 document.querySelector("#downloadReceipt").addEventListener("click", () => exportReceipt("download"));
 document.querySelector("#shareReceipt").addEventListener("click", () => exportReceipt("share"));
 document.querySelector("#feeSlipWhatsAppBtn").addEventListener("click", () => exportReceipt("whatsapp"));
+const receiptSetup = document.querySelector("#receiptLinkSetup");
+const receiptCode = document.querySelector("#receiptCode");
+const retryChat = document.querySelector("#retryReceiptChat");
+let shareCode = "";
+let receiptVersion = 0;
+document.querySelector("#prepareReceipt").onclick = () => exportReceipt("whatsapp");
+receiptCode.onkeydown = event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    exportReceipt("whatsapp");
+  }
+};
+function resetReceiptLink() {
+  receiptVersion++;
+  receiptSetup.hidden = retryChat.hidden = true;
+  retryChat.removeAttribute("href");
+  receiptCode.value = "";
+}
+elements.feeReceiptDialog.addEventListener("close", resetReceiptLink);
 const stampKey = prefix + "competitionClubReceiptStamp";
 const stampButton = document.querySelector("#stampButton");
 const stampFile = document.querySelector("#stampFile");
@@ -949,6 +968,8 @@ function closeLogin() {
 }
 
 function logoutUser() {
+  shareCode = "";
+  resetReceiptLink();
   currentUser = null;
   localStorage.removeItem(currentUserStorageKey);
   showLandingScreen();
@@ -2960,6 +2981,7 @@ function openFeeReceipt(id, receiptKey = "") {
 }
 
 function selectFeeReceiptRecord(lead, receiptKey) {
+  resetReceiptLink();
   const records = getFeeReceiptRecords(lead);
   const selected = records.find((record) => record.key === receiptKey) || records[0];
   document.querySelector("#receiptSharing").hidden = !selected;
@@ -3144,12 +3166,12 @@ function saveFeeReceiptEdit(event) {
   render();
 }
 
-function sendFeeSlipWhatsApp(lead, record, phone) {
+function feeSlipMessage(lead, record, validUntil) {
   const monthly = isMonthlyFeeStudent(lead);
   const total = getMoney(monthly ? lead.monthlyFee : lead.totalFee ?? lead.fees);
   const discount = getMoney(lead.discount);
   const pending = getPendingFee(lead);
-  const message = [
+  return [
     "*Competition Club | " + (isKapoorthala ? "Kapoorthala" : "Alambagh") + ", Lucknow*",
     "*" + record.title + "*",
     "Receipt No: " + record.receiptNo,
@@ -3168,9 +3190,59 @@ function sendFeeSlipWhatsApp(lead, record, phone) {
     "Current pending fee: Rs " + formatMoney(pending),
     ...(pending > 0 && lead.pendingFeeDate ? ["Due date: " + formatDate(lead.pendingFeeDate)] : []),
     "",
-    "Thank you!"
+    "Download your fee receipt (PDF, valid through " + formatDate(validUntil) + " IST):"
   ].join("\n");
-  openWhatsApp(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`);
+}
+
+async function shareReceiptLink(pdf, message, phone, status, validUntil) {
+  const button = document.querySelector("#feeSlipWhatsAppBtn");
+  const code = shareCode || receiptCode.value.trim();
+  resetReceiptLink();
+  const version = receiptVersion;
+  button.disabled = true;
+  status.textContent = "Creating private PDF link...";
+  try {
+    // Only the ciphertext goes to Supabase. The key stays in the URL fragment.
+    const key = await crypto.subtle.generateKey({name:"AES-GCM",length:256}, true, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv},key,pdf.output("arraybuffer"));
+    const payload = await new Promise((resolve,reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(new Blob([iv,encrypted]));
+    });
+    const {k} = await crypto.subtle.exportKey("jwk", key);
+    if (version !== receiptVersion) return;
+    const {data,error} = await supabaseClient.rpc("cc_share_receipt",{
+      p_center:center,p_code:code,p_payload:payload,p_valid_until:validUntil
+    });
+    if (version !== receiptVersion) return;
+    if (error) throw error;
+    if (!/^[a-f0-9-]{36}$/i.test(data)) throw Error("Invalid receipt link");
+    shareCode = code;
+    const link = new URL("receipt.html", location.href);
+    link.hash = data + "." + k;
+    const text = message + "\n" + link.href + "\n\nPlease keep this link private.\nThank you!";
+    retryChat.href = toWhatsAppAppUrl("https://wa.me/" + phone + "?text=" + encodeURIComponent(text));
+    retryChat.hidden = false;
+    status.textContent = "PDF link ready for +" + phone + " through " + formatDate(validUntil) + " IST. Anyone with this link can download the receipt.";
+    retryChat.click();
+  } catch (error) {
+    if (version !== receiptVersion) return;
+    if (error.code === "22007") {
+      status.textContent = "Check the course validity date before sharing.";
+    } else if (["42501","22P02"].includes(error.code)) {
+      shareCode = "";
+      receiptSetup.hidden = false;
+      status.textContent = "Check this center's Receipt Share Code.";
+      receiptCode.focus();
+    } else {
+      status.textContent = "Link not created. Check your internet and Supabase receipt-links.sql setup.";
+    }
+  } finally {
+    if (version === receiptVersion) button.disabled = false;
+  }
 }
 
 async function exportReceipt(mode) {
@@ -3183,9 +3255,28 @@ async function exportReceipt(mode) {
   if (mode !== "download" && !/^\d{10,15}$/.test(phone)) return alert("Check the student's phone number first.");
   if (!window.jspdf) return alert("PDF library missing. Check assets/jspdf.js");
   const filename = "Competition-Club-" + record.receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_") + ".pdf";
+  let validUntil = "";
+  if (mode === "whatsapp") {
+    const tillExam = lead.validityType === "tillExam" || (!lead.validityType && lead.validityLabel === "Till Exam");
+    if (tillExam && !lead.enrolledDate) return alert("Add the admission date before sharing a Till Exam receipt link.");
+    validUntil = tillExam ? addMonths(lead.enrolledDate.slice(0,10), 12) : courseExpiry(lead);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(validUntil))
+      return alert("Set the course end date in Edit Receipt > Validity date before sharing a link.");
+    if (validUntil < new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Kolkata"}).format(new Date()))
+      return alert("Receipt link validity has expired. Use Download PDF or WhatsApp PDF to share the file directly.");
+    if (!supabaseClient || location.protocol !== "https:" || !window.crypto?.subtle)
+      return alert("Open the live HTTPS website with Supabase connected to share a receipt link.");
+    if (!shareCode && !receiptCode.value.trim()) {
+      receiptSetup.hidden = false;
+      status.textContent = "Enter the " + (isKapoorthala ? "Kapoorthala" : "Alambagh") + " Receipt Share Code for this session.";
+      receiptCode.focus();
+      return;
+    }
+  }
   const stamp = elements.feeReceiptPreview.querySelector(".admin-stamp");
   if (stamp && !stamp.naturalWidth) return alert("Stamp still loading. Please retry.");
   const pdf = receiptPdf(lead, record, stamp);
+  if (mode === "whatsapp") return shareReceiptLink(pdf, feeSlipMessage(lead,record,validUntil), phone, status, validUntil);
   if (mode === "share") {
     const file = new File([pdf.output("blob")], filename, {type:"application/pdf"});
     try {
@@ -3202,7 +3293,6 @@ async function exportReceipt(mode) {
   status.textContent = "PDF download requested: " + filename;
   if (mode === "download") return;
   status.textContent += ". Attach this file as a Document in WhatsApp.";
-  if (mode === "whatsapp") return sendFeeSlipWhatsApp(lead, record, phone);
   if (!confirm("Open WhatsApp for " + lead.studentName + " (+" + phone + ")?\nAttach " + filename + " as a Document before sending.")) return;
   const message = "Dear " + lead.studentName + ", please find your Competition Club fee receipt " + record.receiptNo + " for Rs " + formatMoney(record.amount) + " dated " + formatDate(record.date) + ". Thank you.";
   openWhatsApp("https://wa.me/" + phone + "?text=" + encodeURIComponent(message));

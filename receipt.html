@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Fee Receipt | Competition Club</title>
+  <style>
+    body { margin:0; color:#172e50; font:16px/1.5 system-ui,sans-serif; text-align:center; border-top:6px solid #172e50 }
+    main { max-width:440px; margin:10vh auto; padding:20px }
+    h1 { font-size:26px; margin:12px 0 0 }
+    p { margin:8px 0 24px }
+    a,button { background:#116a51; color:white; font:inherit; font-weight:600; padding:14px 24px; border-radius:6px; border:0; cursor:pointer; text-decoration:none }
+    a:not([hidden]) { display:inline-block }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="assets/logo.jpeg" width="100" height="100" alt="Competition Club">
+    <h1>Competition Club</h1>
+    <strong>Fee Receipt</strong>
+    <p id="notice" role="status">Opening your receipt...</p>
+    <a hidden id="download" download="Competition-Club-Receipt.pdf">Download PDF</a>
+    <button hidden id="retry" onclick="location.reload()">Try again</button>
+  </main>
+  <script src="supabase-config.js"></script>
+  <script>
+    window.addEventListener("hashchange", () => location.reload());
+    async function openReceipt() {
+      const notice = document.querySelector("#notice");
+      const match = /^#([a-f0-9-]{36})\.([\w-]{43})$/i.exec(location.hash);
+      const expired = "This link is invalid or expired. Please ask reception for a new receipt link.";
+      if (!match) return notice.textContent = expired;
+      try {
+        const {url,anonKey} = window.SUPABASE_CONFIG;
+        const response = await fetch(new URL("/rest/v1/rpc/cc_read_receipt",url), {
+          method:"POST",cache:"no-store",
+          headers:{"Content-Type":"application/json",apikey:anonKey},
+          body:JSON.stringify({p_token:match[1]})
+        });
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (!data) return notice.textContent = expired;
+        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+        const key = await crypto.subtle.importKey("jwk",{kty:"oct",k:match[2]},"AES-GCM",false,["decrypt"]);
+        const pdf = await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)},key,bytes.slice(12));
+        if (new TextDecoder().decode(pdf.slice(0,5)) !== "%PDF-") throw Error();
+        const download = document.querySelector("#download");
+        download.href = URL.createObjectURL(new Blob([pdf],{type:"application/pdf"}));
+        download.download = "Competition-Club-Receipt-" + match[1].slice(0,8) + ".pdf";
+        download.hidden = false;
+        notice.textContent = "Your receipt is ready. Please keep this link private.";
+      } catch (error) {
+        if (error.name === "OperationError") return notice.textContent = expired;
+        notice.textContent = "Could not open your receipt. Check your connection or ask reception for help.";
+        document.querySelector("#retry").hidden = false;
+      }
+    }
+    openReceipt();
+  </script>
+</body>
+</html>

@@ -1003,13 +1003,18 @@
           <button class="primary-button" id="shareReceipt" type="button">WhatsApp PDF</button>
         </div>
         <p class="helper-text" id="receiptStatus" role="status"></p>
+        <div id="receiptLinkSetup" hidden>
+          <label>Receipt Share Code <input id="receiptCode" type="password" autocomplete="off" placeholder="Center code from receipt-links.sql"></label>
+          <button type="button" class="primary-button" id="prepareReceipt">Create Link &amp; Open WhatsApp</button>
+        </div>
+        <a id="retryReceiptChat" hidden>Open WhatsApp again</a>
         <div class="dialog-actions">
           <span></span>
           <div>
             <button class="ghost-button" id="cancelFeeReceiptBtn" type="button">Close</button>
             <button class="ghost-button" id="editFeeReceiptBtn" type="button">Edit Receipt</button>
             <button class="ghost-button" id="admissionBatchWhatsAppBtn" type="button">Batch WhatsApp</button>
-            <button class="ghost-button" id="feeSlipWhatsAppBtn" type="button" title="Download PDF and open the student's WhatsApp chat. Attach the PDF manually.">Fee Slip WhatsApp</button>
+            <button class="ghost-button" id="feeSlipWhatsAppBtn" type="button" title="Share PDF link through course expiry or one year from admission for Till Exam">Fee Slip WhatsApp</button>
             <button class="danger-button" id="deleteFeeReceiptBtn" type="button">Delete Receipt</button>
             <button class="primary-button" id="printFeeReceiptBtn" type="button">Print Receipt</button>
           </div>
@@ -1599,6 +1604,6 @@
       </main>
     </template>
     <script src="cards.js?v=5"></script>
-    <script src="app.js?v=receipt8"></script>
+    <script src="app.js?v=receipt11"></script>
   </body>
 </html>
