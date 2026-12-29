@@ -278,8 +278,9 @@ document.querySelector("#editFeeReceiptBtn").addEventListener("click", openFeeRe
 document.querySelector("#admissionBatchWhatsAppBtn").addEventListener("click", () => sendAdmissionBatchWhatsApp(elements.feeReceiptDialog.dataset.leadId));
 document.querySelector("#deleteFeeReceiptBtn").addEventListener("click", deleteCurrentFeeReceipt);
 document.querySelector("#printFeeReceiptBtn").addEventListener("click", printCurrentFeeReceipt);
-document.querySelector("#downloadReceipt").addEventListener("click", () => exportReceipt(false));
-document.querySelector("#shareReceipt").addEventListener("click", () => exportReceipt(true));
+document.querySelector("#downloadReceipt").addEventListener("click", () => exportReceipt("download"));
+document.querySelector("#shareReceipt").addEventListener("click", () => exportReceipt("share"));
+document.querySelector("#feeSlipWhatsAppBtn").addEventListener("click", () => exportReceipt("whatsapp"));
 document.querySelector("#closeFeeReceiptEditBtn").addEventListener("click", closeFeeReceiptEdit);
 document.querySelector("#cancelFeeReceiptEditBtn").addEventListener("click", closeFeeReceiptEdit);
 ["receiptEditTotalFee", "receiptEditDiscount", "receiptEditFeeDeposit"].forEach((id) => {
@@ -2922,7 +2923,7 @@ function selectFeeReceiptRecord(lead, receiptKey) {
   document.querySelector("#receiptSharing").hidden = !selected;
   document.querySelector("#receiptStatus").textContent = "";
   document.querySelector("#receiptRecipient").textContent = [lead.studentName, lead.phone || "No student phone"].join(" | ");
-  ["editFeeReceiptBtn", "deleteFeeReceiptBtn", "printFeeReceiptBtn"].forEach((id) => {
+  ["editFeeReceiptBtn", "deleteFeeReceiptBtn", "printFeeReceiptBtn", "feeSlipWhatsAppBtn"].forEach((id) => {
     document.querySelector(`#${id}`).disabled = !selected;
   });
   if (!selected) {
@@ -3099,18 +3100,47 @@ function saveFeeReceiptEdit(event) {
   render();
 }
 
-async function exportReceipt(share) {
+function sendFeeSlipWhatsApp(lead, record, phone) {
+  const monthly = isMonthlyFeeStudent(lead);
+  const total = getMoney(monthly ? lead.monthlyFee : lead.totalFee ?? lead.fees);
+  const discount = getMoney(lead.discount);
+  const pending = getPendingFee(lead);
+  const message = [
+    "*Competition Club | " + (isKapoorthala ? "Kapoorthala" : "Alambagh") + ", Lucknow*",
+    "*" + record.title + "*",
+    "Receipt No: " + record.receiptNo,
+    "Date: " + formatDate(record.date),
+    "",
+    "Student: " + lead.studentName,
+    "Student ID: " + (lead.studentId || "-"),
+    "Course: " + (lead.course || "-"),
+    "",
+    (monthly ? "Monthly fee" : "Total fee") + ": Rs " + formatMoney(total),
+    "Discount: Rs " + formatMoney(discount),
+    "Net payable: Rs " + formatMoney(Math.max(0, total - discount)),
+    "*Paid on this receipt: Rs " + formatMoney(record.amount) + "*",
+    "Payment mode: " + record.paymentMode,
+    (monthly ? "Paid this month" : "Total paid to date") + ": Rs " + formatMoney(monthly ? cycleDeposit(lead) : getMoney(lead.feeDeposit)),
+    "Current pending fee: Rs " + formatMoney(pending),
+    ...(pending > 0 && lead.pendingFeeDate ? ["Due date: " + formatDate(lead.pendingFeeDate)] : []),
+    "",
+    "Thank you!"
+  ].join("\n");
+  openWhatsApp(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`);
+}
+
+async function exportReceipt(mode) {
   const {leadId, receiptKey} = elements.feeReceiptDialog.dataset;
   const lead = leads.find(item => item.id === leadId);
   const record = lead && getFeeReceiptRecords(lead).find(item => item.key === receiptKey);
   const status = document.querySelector("#receiptStatus");
   if (!record) return alert("Receipt unavailable. Reopen the student record.");
   const phone = normalizePhone(lead.phone);
-  if (share && !/^\d{10,15}$/.test(phone)) return alert("Check the student's phone number first.");
+  if (mode !== "download" && !/^\d{10,15}$/.test(phone)) return alert("Check the student's phone number first.");
   if (!window.jspdf) return alert("PDF library missing. Check assets/jspdf.js");
   const filename = "Competition-Club-" + record.receiptNo.replace(/[^a-zA-Z0-9_-]/g, "_") + ".pdf";
   const pdf = receiptPdf(lead, record);
-  if (share) {
+  if (mode === "share") {
     const file = new File([pdf.output("blob")], filename, {type:"application/pdf"});
     try {
       if (navigator.share && navigator.canShare?.({files:[file]})) {
@@ -3124,8 +3154,9 @@ async function exportReceipt(share) {
   }
   pdf.save(filename);
   status.textContent = "PDF download requested: " + filename;
-  if (!share) return;
+  if (mode === "download") return;
   status.textContent += ". Attach this file as a Document in WhatsApp.";
+  if (mode === "whatsapp") return sendFeeSlipWhatsApp(lead, record, phone);
   if (!confirm("Open WhatsApp for " + lead.studentName + " (+" + phone + ")?\nAttach " + filename + " as a Document before sending.")) return;
   const message = "Dear " + lead.studentName + ", please find your Competition Club fee receipt " + record.receiptNo + " for Rs " + formatMoney(record.amount) + " dated " + formatDate(record.date) + ". Thank you.";
   openWhatsApp("https://wa.me/" + phone + "?text=" + encodeURIComponent(message));
